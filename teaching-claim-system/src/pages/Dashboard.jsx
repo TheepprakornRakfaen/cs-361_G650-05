@@ -130,7 +130,7 @@ function RequestStatusPanel({ counts, goMyClaims }) {
                     </span>
                   </span>
                   <span
-                    className="mt-0.5 block text-xs leading-5"
+                    className="mt-0.5 block text-sm leading-5"
                     style={{ color: C.sub }}
                   >
                     {hint}
@@ -200,13 +200,13 @@ function QuotaPanel({ quotaCourses, quotaSummary, gradient }) {
                         {course.code}
                       </span>
                       {course.positionLabel && (
-                        <span className="text-xs ml-1.5" style={{ color: C.sub }}>
+                        <span className="text-sm ml-1.5" style={{ color: C.sub }}>
                           · {course.positionLabel}
                         </span>
                       )}
                     </span>
                     <span
-                      className="text-xs font-semibold shrink-0 figure"
+                      className="text-sm font-semibold shrink-0 figure"
                       style={{
                         color:
                           course.percent >= 100
@@ -231,7 +231,7 @@ function QuotaPanel({ quotaCourses, quotaSummary, gradient }) {
                       }}
                     />
                   </div>
-                  <p className="text-[0.6875rem] mt-1" style={{ color: C.sub }}>
+                  <p className="text-xs mt-1" style={{ color: C.sub }}>
                     เหลือเบิกได้อีก{" "}
                     <span className="font-semibold figure">{course.remaining}</span>{" "}
                     ชม.
@@ -675,7 +675,7 @@ export default function Dashboard({
             {/* แถบเวลาของรอบ: ผ่านไปแล้วกี่ % / เหลือกี่วัน */}
             {progress && progress.daysLeft !== null && (
               <div className="mt-5">
-                <div className="flex items-center justify-between text-xs mb-1.5">
+                <div className="flex items-center justify-between text-[0.8125rem] sm:text-sm mb-1.5">
                   <span style={{ color: C.sub }}>
                     เปิด {thaiShortDate(openRound.openAt)}
                   </span>
