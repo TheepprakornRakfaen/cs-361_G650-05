@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  GraduationCap,
+  FileSignature,
   Mail,
   ArrowUp,
 } from "lucide-react";
@@ -89,9 +89,9 @@ export default function Footer({ onContactClick }) {
               <div className="flex items-center gap-3 mb-2.5">
                 <div
                   className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  style={{ background: `linear-gradient(135deg, ${C.teal}, ${C.tealDark})` }}
+                  style={{ background: C.roseSoft }}
                 >
-                  <GraduationCap size={20} className="text-white" />
+                  <FileSignature size={20} style={{ color: C.rose }} />
                 </div>
 
                 <div className="leading-tight">

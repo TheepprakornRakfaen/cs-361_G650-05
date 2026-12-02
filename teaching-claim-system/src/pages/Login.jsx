@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import {
-  GraduationCap,
+  FileSignature,
   Mail,
   Lock,
   Eye,
@@ -207,9 +207,9 @@ export default function Login({ onBack, onLoginSuccess, notice = "" }) {
         <div className="relative z-10">
           <div
             className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6"
-            style={{ background: "rgba(255,255,255,0.15)" }}
+            style={{ background: C.roseSoft }}
           >
-            <GraduationCap size={32} color="#FFFFFF" />
+            <FileSignature size={32} style={{ color: C.rose }} />
           </div>
 
           <h1 className="text-3xl lg:text-4xl font-extrabold text-white leading-snug">
@@ -274,7 +274,7 @@ export default function Login({ onBack, onLoginSuccess, notice = "" }) {
                 className="w-14 h-14 rounded-full flex items-center justify-center mb-5 md:hidden"
                 style={{ background: C.roseSoft }}
               >
-                <GraduationCap size={26} style={{ color: C.rose }} />
+                <FileSignature size={26} style={{ color: C.rose }} />
               </div>
               <h2 className="font-extrabold text-2xl" style={{ color: C.ink }}>
                 เข้าสู่ระบบ
