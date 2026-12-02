@@ -5,6 +5,11 @@
 //     Body:     { fileName, contentType, fileSize, evidenceType }
 //     Response: { evidenceId, claimId, objectKey, uploadUrl, expiresIn }
 //
+//     แบบหลายไฟล์ในครั้งเดียว (V6-03: ลดจำนวน request และ Lambda instance ตอนแนบหลายไฟล์)
+//     Body:     { files: [{ fileName, contentType, fileSize, evidenceType }, ...] }  (1-10 ไฟล์)
+//     Response: { files: [{ evidenceId, claimId, objectKey, uploadUrl, expiresIn }, ...] }  เรียงตามลำดับที่ส่งมา
+//     ไฟล์ใดไม่ผ่านการตรวจ -> 400 ทั้งชุด (หน้าเว็บตรวจชนิด/ขนาดก่อนส่งอยู่แล้ว)
+//
 // ขั้นตอนอัปโหลดหลักฐาน (หน้าเว็บ services/evidence.js)
 //   1) เรียก Lambda นี้ -> ได้ presigned PUT URL (ยังไม่บันทึกอะไรใน DB)
 //   2) หน้าเว็บ PUT ไฟล์ขึ้น S3 ตรง (ไม่ต้องใส่ Authorization)
@@ -124,6 +129,26 @@ const checkUploadPermission = (claims, claim, evidenceType) => {
   return null;
 };
 
+const MAX_BATCH = 10; // จำนวนไฟล์สูงสุดต่อ 1 request แบบหลายไฟล์
+
+// ตรวจข้อมูลไฟล์ 1 รายการ -> { error } หรือ { fileName, contentType, fileSize, evidenceType }
+const parseFile = (f) => {
+  const fileName = typeof f?.fileName === "string" ? f.fileName.trim() : "";
+  const contentType = f?.contentType;
+  const fileSize = Number(f?.fileSize);
+  const evidenceType = f?.evidenceType ?? "supporting";
+
+  if (!fileName || fileName.length > 255) return { error: "ชื่อไฟล์ไม่ถูกต้อง" };
+  if (!EXT_BY_TYPE[contentType])
+    return { error: "รองรับเฉพาะ PDF, JPG และ PNG" };
+  if (!Number.isInteger(fileSize) || fileSize <= 0 || fileSize > MAX_FILE_SIZE)
+    return { error: "ไฟล์ต้องมีขนาดไม่เกิน 10 MB" };
+  if (!EVIDENCE_TYPES.includes(evidenceType))
+    return { error: "evidenceType ต้องเป็น signed_form หรือ supporting" };
+
+  return { fileName, contentType, fileSize, evidenceType };
+};
+
 export const handler = async (event) => {
   const claims = event.requestContext?.authorizer?.claims;
   const sub = claims?.sub;
@@ -144,56 +169,61 @@ export const handler = async (event) => {
     return respond(400, { message: "รูปแบบ JSON ไม่ถูกต้อง" });
   }
 
-  const fileName =
-    typeof body.fileName === "string" ? body.fileName.trim() : "";
-  const contentType = body.contentType;
-  const fileSize = Number(body.fileSize);
-  const evidenceType = body.evidenceType ?? "supporting";
-
-  if (!fileName || fileName.length > 255)
-    return respond(400, { message: "ชื่อไฟล์ไม่ถูกต้อง" });
-  if (!EXT_BY_TYPE[contentType])
-    return respond(400, { message: "รองรับเฉพาะ PDF, JPG และ PNG" });
-  if (!Number.isInteger(fileSize) || fileSize <= 0 || fileSize > MAX_FILE_SIZE)
-    return respond(400, { message: "ไฟล์ต้องมีขนาดไม่เกิน 10 MB" });
-  if (!EVIDENCE_TYPES.includes(evidenceType))
+  // { files: [...] } = หลายไฟล์, อย่างอื่น = ไฟล์เดียวแบบเดิม
+  const isBatch = Array.isArray(body.files);
+  const inputs = isBatch ? body.files : [body];
+  if (isBatch && (inputs.length === 0 || inputs.length > MAX_BATCH))
     return respond(400, {
-      message: "evidenceType ต้องเป็น signed_form หรือ supporting",
+      message: `ส่งได้ครั้งละ 1-${MAX_BATCH} ไฟล์`,
     });
 
+  const files = [];
+  for (const [i, input] of inputs.entries()) {
+    const parsed = parseFile(input);
+    if (parsed.error)
+      return respond(400, {
+        message: isBatch ? `ไฟล์ที่ ${i + 1}: ${parsed.error}` : parsed.error,
+      });
+    files.push(parsed);
+  }
+
   try {
+    // อ่านคำร้องครั้งเดียว ใช้ตรวจสิทธิ์ได้ทุกไฟล์
     const {
       rows: [claim],
     } = await pool.query(
       "SELECT claimant_id, status FROM claim WHERE id = $1::uuid",
       [claimId],
     );
-    const denied = checkUploadPermission(claims, claim, evidenceType);
-    if (denied) return denied;
+    for (const evidenceType of new Set(files.map((f) => f.evidenceType))) {
+      const denied = checkUploadPermission(claims, claim, evidenceType);
+      if (denied) return denied;
+    }
 
-    // โฟลเดอร์ใช้ sub ของ "เจ้าของคำร้อง" เสมอ แม้ผู้ตรวจเป็นคนอัปโหลด
-    // ผู้อัปโหลดจริงบันทึกที่ claim_evidence.uploaded_by
-    const evidenceId = randomUUID();
-    const objectKey = `${claim.claimant_id}/${claimId}/${evidenceId}.${EXT_BY_TYPE[contentType]}`;
+    // เซ็น URL ในเครื่อง (ไม่ได้เรียก S3) ทุกไฟล์พร้อมกัน
+    const results = await Promise.all(
+      files.map(async ({ contentType }) => {
+        // โฟลเดอร์ใช้ sub ของ "เจ้าของคำร้อง" เสมอ แม้ผู้ตรวจเป็นคนอัปโหลด
+        // ผู้อัปโหลดจริงบันทึกที่ claim_evidence.uploaded_by
+        const evidenceId = randomUUID();
+        const objectKey = `${claim.claimant_id}/${claimId}/${evidenceId}.${EXT_BY_TYPE[contentType]}`;
 
-    // ContentType ถูกเซ็นไว้ -> หน้าเว็บต้อง PUT ด้วย Content-Type เดียวกัน ไม่งั้น S3 ตอบ 403
-    const uploadUrl = await getSignedUrl(
-      s3,
-      new PutObjectCommand({
-        Bucket: BUCKET,
-        Key: objectKey,
-        ContentType: contentType,
+        // ContentType ถูกเซ็นไว้ -> หน้าเว็บต้อง PUT ด้วย Content-Type เดียวกัน ไม่งั้น S3 ตอบ 403
+        const uploadUrl = await getSignedUrl(
+          s3,
+          new PutObjectCommand({
+            Bucket: BUCKET,
+            Key: objectKey,
+            ContentType: contentType,
+          }),
+          { expiresIn: EXPIRES },
+        );
+
+        return { evidenceId, claimId, objectKey, uploadUrl, expiresIn: EXPIRES };
       }),
-      { expiresIn: EXPIRES },
     );
 
-    return respond(200, {
-      evidenceId,
-      claimId,
-      objectKey,
-      uploadUrl,
-      expiresIn: EXPIRES,
-    });
+    return respond(200, isBatch ? { files: results } : results[0]);
   } catch (err) {
     console.error("presign error:", err.code ?? err.name, err.message);
     return respond(500, { message: "สร้างลิงก์อัปโหลดไม่สำเร็จ กรุณาลองใหม่" });

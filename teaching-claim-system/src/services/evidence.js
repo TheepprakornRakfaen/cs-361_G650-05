@@ -3,7 +3,7 @@ import {
 } from "./auth";
 
 import {
-  registerClaimEvidence,
+  registerClaimEvidenceBatch,
 } from "./api";
 
 const API_URL =
@@ -283,61 +283,228 @@ export async function uploadClaimEvidenceFiles(claimId, files = []) {
 }
 
 /*
- * อัปโหลดไป S3 + บันทึก metadata ลงฐานข้อมูล "ทีละไฟล์" และไม่หยุดทั้งชุดเมื่อบางไฟล์พลาด
+ * =====================
+ * แนบหลายไฟล์แบบ batch (V6-03)
+ *
+ * เดิม: ไฟล์ละ 3 request (ขอ URL -> PUT S3 -> ลงทะเบียน) ทุกไฟล์พร้อมกัน
+ *       แนบ N ไฟล์ = 2N request ไป API (+ preflight) และ Lambda ต้องเปิด instance ใหม่หลายตัวพร้อมกัน
+ * ใหม่: ขอ URL ทุกไฟล์ใน request เดียว -> PUT S3 ทุกไฟล์พร้อมกัน -> ลงทะเบียนทุกไฟล์ใน request เดียว
+ *       แนบกี่ไฟล์ก็ใช้ 2 request ไป API (ส่งครั้งละไม่เกิน BATCH_SIZE ไฟล์)
+ * =====================
+ */
+
+const BATCH_SIZE = 10; // ต้องไม่เกิน MAX_BATCH ของ Lambda ทั้งสองตัว
+
+function chunk(list, size) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) {
+    out.push(list.slice(i, i + size));
+  }
+  return out;
+}
+
+// ตรวจไฟล์ก่อนส่ง (เหมือน uploadClaimEvidence) คืน contentType หรือโยน error
+function checkEvidenceFile(file) {
+  if (!file) {
+    throw new Error("FILE_REQUIRED");
+  }
+
+  if (file.size > MAX_FILE_SIZE) {
+    throw new Error("ไฟล์ต้องมีขนาดไม่เกิน 10 MB");
+  }
+
+  const contentType = getContentType(file);
+
+  if (!ALLOWED_TYPES.has(contentType)) {
+    throw new Error("รองรับเฉพาะ PDF, JPG และ PNG");
+  }
+
+  return contentType;
+}
+
+// ขอ presigned PUT URL ของหลายไฟล์ใน request เดียว -> [{ evidenceId, claimId, objectKey, uploadUrl }]
+async function requestUploadUrls(claimId, items) {
+  if (!API_URL) {
+    throw new Error("VITE_API_URL is not configured");
+  }
+
+  const token = await getIdToken();
+
+  if (!token) {
+    throw new Error("NO_AUTH_TOKEN");
+  }
+
+  const response = await fetch(
+    `${API_URL}/api/claims/${encodeURIComponent(claimId)}/evidence/upload-url`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: token,
+      },
+      body: JSON.stringify({
+        files: items.map((item) => ({
+          fileName: item.file.name,
+          contentType: item.contentType,
+          fileSize: item.file.size,
+          // signed_form = เอกสารลงนาม · supporting = หลักฐานประกอบ
+          evidenceType: item.category,
+        })),
+      }),
+    }
+  );
+
+  const data = await readJson(response);
+
+  if (!response.ok) {
+    throw new Error(
+      data?.message || `Cannot create upload URL (${response.status})`
+    );
+  }
+
+  if (!Array.isArray(data?.files) || data.files.length !== items.length) {
+    throw new Error("Backend did not return upload URLs");
+  }
+
+  return data.files;
+}
+
+// PUT ไฟล์ขึ้น S3 ตรง (ห้ามใส่ Cognito Authorization) คืนข้อมูลสำหรับลงทะเบียน
+async function putEvidenceToS3(claimId, presigned, item) {
+  const response = await fetch(presigned.uploadUrl, {
+    method: "PUT",
+    headers: {
+      "Content-Type": item.contentType,
+    },
+    body: item.file,
+  });
+
+  if (!response.ok) {
+    throw new Error(`S3_UPLOAD_FAILED_${response.status}`);
+  }
+
+  return {
+    evidenceId: presigned.evidenceId,
+    claimId: presigned.claimId || claimId,
+    objectKey: presigned.objectKey,
+    fileName: item.file.name,
+    contentType: item.contentType,
+    fileSize: item.file.size,
+    category: item.category,
+    eTag: response.headers.get("ETag"),
+  };
+}
+
+/*
+ * อัปโหลดไป S3 + บันทึก metadata ลงฐานข้อมูล และไม่หยุดทั้งชุดเมื่อบางไฟล์พลาด
  *
  * ต้อง register ทุกไฟล์ที่ขึ้น S3 สำเร็จเสมอ ไม่เช่นนั้นไฟล์จะอยู่ใน bucket
  * แต่หน้ารายละเอียดคำขอมองไม่เห็น (GET /evidence อ่านจาก metadata ในฐานข้อมูล)
  *
- * entries: File หรือรายการที่ล้มเหลวจากรอบก่อน ({ file, uploaded })
+ * entries: File หรือรายการที่ล้มเหลวจากรอบก่อน ({ file, category, uploaded })
  *   - ถ้ารอบก่อนอัปโหลดขึ้น S3 แล้วแต่ register พลาด → รอบนี้ register ซ้ำอย่างเดียว ไม่อัปโหลดซ้ำ
  *
- * คืน { registered: [evidence], failed: [{ file, fileName, message, stage, uploaded }] }
- * failed เก็บ File ไว้ เพื่อให้ผู้ใช้กด "ลองอีกครั้ง" ได้โดยไม่ต้องเลือกไฟล์ใหม่
+ * คืน { registered: [evidence], failed: [{ file, category, fileName, message, stage, uploaded }] }
+ * (รูปแบบเดิม) failed เก็บ File ไว้ เพื่อให้ผู้ใช้กด "ลองอีกครั้ง" ได้โดยไม่ต้องเลือกไฟล์ใหม่
  */
 export async function uploadAndRegisterEvidence(claimId, entries = []) {
-  // อัปโหลดทุกไฟล์พร้อมกัน (ไม่รอทีละไฟล์) แล้วเรียงผลตามลำดับเดิม
-  const results = await Promise.all(
-    entries.map(async (entry) => {
-      // entry: File | { file, category, uploaded? }
-      const file = entry instanceof File ? entry : entry?.file;
-      const category =
-        entry instanceof File ? "supporting" : entry?.category || "supporting";
-      let uploaded = entry instanceof File ? null : entry?.uploaded || null;
-      let stage = "upload";
+  const items = entries.map((entry) => {
+    // entry: File | { file, category, uploaded? }
+    const isFile = entry instanceof File;
 
-      try {
-        if (!uploaded) {
-          uploaded = await uploadClaimEvidence(claimId, file, category);
+    return {
+      file: isFile ? entry : entry?.file,
+      category: isFile ? "supporting" : entry?.category || "supporting",
+      uploaded: isFile ? null : entry?.uploaded || null,
+      contentType: null,
+      presigned: null,
+      stage: "upload",
+      error: null,
+    };
+  });
+
+  const fail = (item, stage, error, fallback) => {
+    item.stage = stage;
+    item.error = error?.data?.message || error?.message || fallback;
+  };
+
+  // 1) ตรวจไฟล์ที่ยังไม่ได้อัปโหลด
+  for (const item of items) {
+    if (item.uploaded) continue;
+
+    try {
+      item.contentType = checkEvidenceFile(item.file);
+    } catch (error) {
+      fail(item, "upload", error, "อัปโหลดไม่สำเร็จ");
+    }
+  }
+
+  // 2) ขอ URL อัปโหลดของทุกไฟล์ใน request เดียว
+  const toUpload = items.filter((item) => !item.uploaded && !item.error);
+
+  for (const group of chunk(toUpload, BATCH_SIZE)) {
+    try {
+      const urls = await requestUploadUrls(claimId, group);
+      group.forEach((item, k) => {
+        item.presigned = urls[k];
+      });
+    } catch (error) {
+      group.forEach((item) => fail(item, "upload", error, "อัปโหลดไม่สำเร็จ"));
+    }
+  }
+
+  // 3) PUT ทุกไฟล์ขึ้น S3 พร้อมกัน
+  await Promise.all(
+    toUpload
+      .filter((item) => item.presigned && !item.error)
+      .map(async (item) => {
+        try {
+          item.uploaded = await putEvidenceToS3(claimId, item.presigned, item);
+        } catch (error) {
+          fail(item, "upload", error, "อัปโหลดไม่สำเร็จ");
         }
-
-        stage = "register";
-
-        await registerClaimEvidence(claimId, uploaded);
-
-        return { ok: true, uploaded };
-      } catch (error) {
-        return {
-          ok: false,
-          failed: {
-            file,
-            category,
-            fileName: file?.name || uploaded?.fileName || "",
-            stage,
-            uploaded: stage === "register" ? uploaded : null,
-            message:
-              error?.data?.message ||
-              error?.message ||
-              (stage === "register"
-                ? "บันทึกข้อมูลไฟล์ไม่สำเร็จ"
-                : "อัปโหลดไม่สำเร็จ"),
-          },
-        };
-      }
-    })
+      })
   );
 
+  // 4) ลงทะเบียนทุกไฟล์ที่ขึ้น S3 แล้วใน request เดียว (รวมไฟล์ที่ค้างจากรอบก่อน)
+  const toRegister = items.filter((item) => item.uploaded && !item.error);
+
+  for (const group of chunk(toRegister, BATCH_SIZE)) {
+    try {
+      const data = await registerClaimEvidenceBatch(
+        claimId,
+        group.map((item) => item.uploaded)
+      );
+      const results = Array.isArray(data?.results) ? data.results : [];
+
+      group.forEach((item, k) => {
+        if (!results[k]?.ok) {
+          fail(
+            item,
+            "register",
+            { message: results[k]?.message },
+            "บันทึกข้อมูลไฟล์ไม่สำเร็จ"
+          );
+        }
+      });
+    } catch (error) {
+      group.forEach((item) =>
+        fail(item, "register", error, "บันทึกข้อมูลไฟล์ไม่สำเร็จ")
+      );
+    }
+  }
+
   return {
-    registered: results.filter((r) => r.ok).map((r) => r.uploaded),
-    failed: results.filter((r) => !r.ok).map((r) => r.failed),
+    registered: items.filter((item) => !item.error).map((item) => item.uploaded),
+    failed: items
+      .filter((item) => item.error)
+      .map((item) => ({
+        file: item.file,
+        category: item.category,
+        fileName: item.file?.name || item.uploaded?.fileName || "",
+        stage: item.stage,
+        uploaded: item.stage === "register" ? item.uploaded : null,
+        message: item.error,
+      })),
   };
 }

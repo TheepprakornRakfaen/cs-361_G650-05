@@ -258,24 +258,41 @@ export function deleteClaim(claimId) {
   });
 }
 
+// ข้อมูลไฟล์ที่อัปโหลดขึ้น S3 แล้ว -> body ของ POST /api/claims/{id}/evidence
+function evidenceRegisterBody(evidence) {
+  return {
+    evidence_id: evidence.evidenceId,
+
+    object_key: evidence.objectKey,
+
+    file_name: evidence.fileName,
+
+    content_type: evidence.contentType,
+
+    file_size: evidence.fileSize,
+
+    // signed_form = เอกสารลงนาม · supporting = หลักฐานประกอบการเบิก
+    evidence_type: evidence.category || "supporting",
+  };
+}
+
 export function registerClaimEvidence(claimId, evidence) {
   return apiRequest(`/api/claims/${encodeURIComponent(claimId)}/evidence`, {
     method: "POST",
 
-    body: {
-      evidence_id: evidence.evidenceId,
+    body: evidenceRegisterBody(evidence),
+  });
+}
 
-      object_key: evidence.objectKey,
+/*
+ * ลงทะเบียนหลายไฟล์ใน request เดียว (V6-03)
+ * คืน { results: [{ ok: true, evidence } | { ok: false, status, message }] } เรียงตามลำดับที่ส่ง
+ */
+export function registerClaimEvidenceBatch(claimId, evidenceList) {
+  return apiRequest(`/api/claims/${encodeURIComponent(claimId)}/evidence`, {
+    method: "POST",
 
-      file_name: evidence.fileName,
-
-      content_type: evidence.contentType,
-
-      file_size: evidence.fileSize,
-
-      // signed_form = เอกสารลงนาม · supporting = หลักฐานประกอบการเบิก
-      evidence_type: evidence.category || "supporting",
-    },
+    body: { files: evidenceList.map(evidenceRegisterBody) },
   });
 }
 
