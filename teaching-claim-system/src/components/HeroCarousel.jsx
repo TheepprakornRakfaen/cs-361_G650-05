@@ -85,7 +85,7 @@ export default function HeroCarousel({ images = [], alt = "" }) {
   if (count === 0) {
     return (
       <div
-        className="relative w-full aspect-[2/1] md:aspect-auto md:h-72 overflow-hidden rounded-[20px] md:rounded-[28px] flex items-center justify-center"
+        className="relative w-full aspect-[2/1] md:aspect-auto md:h-80 lg:aspect-[3/1] lg:h-auto overflow-hidden rounded-[20px] md:rounded-[28px] flex items-center justify-center"
         style={{ background: "linear-gradient(135deg, #69C4CE, #3FA7B3)" }}
       >
         <div className="text-center text-white">
@@ -107,7 +107,7 @@ export default function HeroCarousel({ images = [], alt = "" }) {
 
   return (
     <div
-      className="relative w-full aspect-[2/1] md:aspect-auto md:h-72 overflow-hidden rounded-[20px] md:rounded-[28px] select-none"
+      className="relative w-full aspect-[2/1] md:aspect-auto md:h-80 lg:aspect-[3/1] lg:h-auto overflow-hidden rounded-[20px] md:rounded-[28px] select-none"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >

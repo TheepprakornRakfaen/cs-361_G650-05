@@ -1,6 +1,16 @@
 // เลื่อนไปยังหัวข้อในหน้าแบบสมูท
 // พื้นที่เลื่อนจริงคือ <main> (overflow-y-auto) ไม่ใช่ window
 // จึงต้องสั่ง scrollTo ที่ <main> เอง ไม่งั้น scroll-behavior ของ html ไม่ทำงาน
+export function scrollToTop() {
+  const container = document.querySelector("main");
+
+  if (container) {
+    container.scrollTo({ top: 0, behavior: "smooth" });
+  } else {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+}
+
 export function scrollToSection(id, offset = 16) {
   const el = document.getElementById(id);
   if (!el) return false;
