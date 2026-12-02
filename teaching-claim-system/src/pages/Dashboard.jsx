@@ -117,7 +117,7 @@ function RequestStatusPanel({ counts, goMyClaims }) {
                 <span className="min-w-0 flex-1 pt-0.5">
                   <span className="flex items-center justify-between gap-2">
                     <span
-                      className="truncate text-sm font-semibold"
+                      className="truncate text-base font-semibold"
                       style={{ color: style.fg }}
                     >
                       {style.label}
