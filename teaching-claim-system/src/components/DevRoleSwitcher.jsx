@@ -27,7 +27,7 @@ export default function DevRoleSwitcher({ user, onSwitch }) {
   };
 
   return (
-    <div className="no-print fixed bottom-4 right-4 z-40 flex flex-col items-end text-xs">
+    <div className="no-print fixed bottom-4 right-4 z-40 flex flex-col items-end">
       {open && (
         <div
           className="mb-2 w-56 rounded-xl border bg-white p-1.5 shadow-lg"
@@ -41,7 +41,7 @@ export default function DevRoleSwitcher({ user, onSwitch }) {
                 key={role}
                 type="button"
                 onClick={() => pick(role)}
-                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left font-semibold hover:bg-[#F5F8FA]"
+                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-[#F5F8FA]"
                 style={{
                   background: role === current ? roleMeta?.bg : undefined,
                   color: roleMeta?.fg || "#5B6672",
@@ -58,7 +58,7 @@ export default function DevRoleSwitcher({ user, onSwitch }) {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 rounded-full border px-3 py-2 font-bold shadow"
+        className="flex items-center gap-1.5 rounded-full border px-3 py-2 text-sm font-bold shadow"
         style={{
           background: ROLE_META[current]?.bg || "#EDF0F2",
           borderColor: ROLE_META[current]?.bg || "#EDF0F2",
