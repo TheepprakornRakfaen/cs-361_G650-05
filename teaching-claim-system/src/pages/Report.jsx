@@ -200,49 +200,53 @@ function SummaryReport({ claims, canExport, canViewPII }) {
 
   // ตาราง: แถว = ประเภทค่าตอบแทนละเอียด, คอลัมน์ = กลุ่มสถานะ
   const byType = useMemo(() => {
-    // จัดกลุ่มคำขอตาม compTypeId ครั้งเดียว (เร็วกว่า filter ซ้ำทุกประเภท)
     const buckets = new Map();
     filtered.forEach((c) => {
       const id = typeKey(c);
-      if (!buckets.has(id)) buckets.set(id, []);
-      buckets.get(id).push(c);
+      let bucket = buckets.get(id);
+
+      if (!bucket) {
+        bucket = {
+          type: id,
+          label: c.compTypeName || "",
+          count: 0,
+          hours: 0,
+          amount: 0,
+          cells: Object.fromEntries(
+            STATUS_GROUPS.map(({ key }) => [key, { count: 0, amount: 0 }]),
+          ),
+        };
+        buckets.set(id, bucket);
+      }
+
+      bucket.count += 1;
+      bucket.hours += Number(c.hours || 0);
+      bucket.amount += Number(c.amount || 0);
+
+      const group = bucket.cells[groupOf(c.status)];
+      if (group) {
+        group.count += 1;
+        group.amount += Number(c.amount || 0);
+      }
     });
 
     // เรียงตามลำดับประเภทที่ตั้งไว้ แล้วตามด้วยประเภทอื่น ๆ ที่ไม่อยู่ในลิสต์
+    const configuredIds = new Set(compTypeList.map((t) => t.id));
     const orderedIds = [
       ...compTypeList.map((t) => t.id),
-      ...[...buckets.keys()].filter(
-        (id) => !compTypeList.some((t) => t.id === id),
-      ),
+      ...[...buckets.keys()].filter((id) => !configuredIds.has(id)),
     ];
-
-    const nameOf = (id) =>
-      buckets.get(id)?.[0]?.compTypeName ||
-      compTypeList.find((t) => t.id === id)?.name ||
-      "ไม่ระบุประเภท";
 
     return orderedIds
       .filter((id) => buckets.has(id))
       .map((id) => {
-        const list = buckets.get(id);
+        const bucket = buckets.get(id);
         return {
-          type: id,
-          label: nameOf(id),
-          count: list.length,
-          hours: sumBy(list, (c) => c.hours),
-          amount: sumBy(list, (c) => c.amount),
-          cells: Object.fromEntries(
-            STATUS_GROUPS.map((g) => {
-              const inGroup = list.filter((c) => groupOf(c.status) === g.key);
-              return [
-                g.key,
-                {
-                  count: inGroup.length,
-                  amount: sumBy(inGroup, (c) => c.amount),
-                },
-              ];
-            }),
-          ),
+          ...bucket,
+          label:
+            bucket.label ||
+            compTypeList.find((type) => type.id === id)?.name ||
+            "ไม่ระบุประเภท",
         };
       });
   }, [filtered, compTypeList, typeKey]);
@@ -278,19 +282,22 @@ function SummaryReport({ claims, canExport, canViewPII }) {
     );
   }, [filtered]);
 
-  const totals = {
-    count: filtered.length,
-    hours: sumBy(filtered, (c) => c.hours),
-    amount: sumBy(filtered, (c) => c.amount),
-    paid: sumBy(
-      filtered.filter((c) => c.status === STATUS.PAID),
-      (c) => c.amount,
-    ),
-    pendingPay: sumBy(
-      filtered.filter((c) => c.status === STATUS.APPROVED),
-      (c) => c.amount,
-    ),
-  };
+  const totals = useMemo(
+    () =>
+      filtered.reduce(
+        (result, c) => {
+          const amount = Number(c.amount || 0);
+          result.count += 1;
+          result.hours += Number(c.hours || 0);
+          result.amount += amount;
+          if (c.status === STATUS.PAID) result.paid += amount;
+          if (c.status === STATUS.APPROVED) result.pendingPay += amount;
+          return result;
+        },
+        { count: 0, hours: 0, amount: 0, paid: 0, pendingPay: 0 },
+      ),
+    [filtered],
+  );
 
   const hasFilter =
     from || to || term !== "All" || compType !== "All" || group !== "All";

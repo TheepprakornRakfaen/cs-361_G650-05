@@ -21,6 +21,7 @@ import {
   Layers,
 } from "lucide-react";
 import { C, STATUS_STYLE } from "../theme";
+import { ROLE_META } from "../data/roles";
 import SectionCard from "../components/SectionCard";
 import StatusPill from "../components/StatusPill";
 import { formatDuration } from "../utils/time";
@@ -74,6 +75,188 @@ const greeting = () => {
   if (hour < 17) return "สวัสดีตอนบ่าย";
   return "สวัสดีตอนเย็น";
 };
+
+function RequestStatusPanel({ counts, goMyClaims }) {
+  return (
+    <SectionCard className="p-4" hoverable={false}>
+      <div className="mb-3">
+        <h3 className="font-bold" style={{ color: C.ink }}>
+          สถานะคำขอ
+        </h3>
+        <p className="text-xs mt-0.5" style={{ color: C.sub }}>
+          เลือกสถานะเพื่อดูรายการคำขอ
+        </p>
+      </div>
+
+      <div className="relative">
+        <span
+          aria-hidden="true"
+          className="absolute left-[1.375rem] top-5 bottom-5 w-px"
+          style={{ background: C.border }}
+        />
+        <div className="relative flex flex-col gap-1">
+          {STAT_CARDS.map(({ key, icon: Icon, hint }) => {
+            const style = STATUS_STYLE[key];
+            const highlight = key === "Returned" && counts.Returned > 0;
+
+            return (
+              <button
+                type="button"
+                key={key}
+                onClick={() => goMyClaims && goMyClaims(key)}
+                className="group flex w-full items-start gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[#F5F8FA]"
+                style={{ background: highlight ? "#FFF7ED" : undefined }}
+                title={`ดูคำขอที่${style.label}`}
+              >
+                <span
+                  className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-4 border-white"
+                  style={{ background: style.bg, color: style.fg }}
+                >
+                  <Icon size={15} />
+                </span>
+                <span className="min-w-0 flex-1 pt-0.5">
+                  <span className="flex items-center justify-between gap-2">
+                    <span
+                      className="truncate text-base font-semibold"
+                      style={{ color: style.fg }}
+                    >
+                      {style.label}
+                    </span>
+                    <span
+                      className="figure text-sm font-bold"
+                      style={{ color: C.ink }}
+                    >
+                      {counts[key] || 0}
+                    </span>
+                  </span>
+                  <span
+                    className="mt-0.5 block text-sm leading-5"
+                    style={{ color: C.sub }}
+                  >
+                    {hint}
+                  </span>
+                </span>
+                <ArrowRight
+                  size={14}
+                  className="mt-1 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+                  style={{ color: style.fg }}
+                />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </SectionCard>
+  );
+}
+
+function QuotaPanel({ quotaCourses, quotaSummary, gradient }) {
+  return (
+    <section>
+      <h3 className="font-bold mb-3" style={{ color: C.ink }}>
+        โควตาชั่วโมงสอน
+      </h3>
+      <SectionCard className="p-5 md:p-6" hoverable={false}>
+        {quotaCourses.length > 0 ? (
+          <>
+            <div className="flex items-center justify-between mb-1">
+              <span
+                className="flex items-center gap-2 text-sm font-semibold"
+                style={{ color: C.ink }}
+              >
+                <span
+                  className="w-8 h-8 rounded-xl flex items-center justify-center"
+                  style={{ background: C.tealSoft, color: C.tealDark }}
+                >
+                  <BookOpen size={16} />
+                </span>
+                รวมทุกวิชา
+              </span>
+              <span
+                className="text-sm font-bold figure"
+                style={{ color: C.tealDark }}
+              >
+                {quotaSummary.used}/{quotaSummary.quota} ชม.
+              </span>
+            </div>
+            <div
+              className="h-2 rounded-full overflow-hidden mb-4"
+              style={{ background: "#EEF2F5" }}
+            >
+              <div
+                className="h-full rounded-full"
+                style={{
+                  width: `${Math.max(quotaSummary.percent, 2)}%`,
+                  background: quotaSummary.percent > 85 ? C.rose : gradient,
+                }}
+              />
+            </div>
+            <div className="flex flex-col gap-3.5">
+              {quotaCourses.map((course) => (
+                <div key={course.code}>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="min-w-0">
+                      <span className="text-sm font-bold" style={{ color: C.ink }}>
+                        {course.code}
+                      </span>
+                      {course.positionLabel && (
+                        <span className="text-sm ml-1.5" style={{ color: C.sub }}>
+                          · {course.positionLabel}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className="text-sm font-semibold shrink-0 figure"
+                      style={{
+                        color:
+                          course.percent >= 100
+                            ? C.rose
+                            : course.percent > 85
+                              ? C.orange
+                              : C.sub,
+                      }}
+                    >
+                      {course.used}/{course.quota} ชม.
+                    </span>
+                  </div>
+                  <div
+                    className="h-1.5 rounded-full overflow-hidden"
+                    style={{ background: "#EEF2F5" }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${Math.max(course.percent, 2)}%`,
+                        background: course.percent > 85 ? C.rose : C.teal,
+                      }}
+                    />
+                  </div>
+                  <p className="text-xs mt-1" style={{ color: C.sub }}>
+                    เหลือเบิกได้อีก{" "}
+                    <span className="font-semibold figure">{course.remaining}</span>{" "}
+                    ชม.
+                  </p>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="py-6 text-center">
+            <div
+              className="mx-auto mb-3 w-12 h-12 rounded-full flex items-center justify-center"
+              style={{ background: C.tealSoft }}
+            >
+              <BookOpen size={20} style={{ color: C.tealDark }} />
+            </div>
+            <p className="text-sm" style={{ color: C.sub }}>
+              ยังไม่มีรายวิชาที่ได้รับมอบหมาย
+            </p>
+          </div>
+        )}
+      </SectionCard>
+    </section>
+  );
+}
 
 export default function Dashboard({
   user,
@@ -195,12 +378,6 @@ export default function Dashboard({
     };
   }, [quotaCourses]);
 
-  // นับเฉพาะสถานะหลักใน STAT_CARDS ใช้ทำแถบสัดส่วน
-  const trackedTotal = STAT_CARDS.reduce(
-    (sum, { key }) => sum + (counts[key] || 0),
-    0
-  );
-
   // claims เรียงใหม่สุดก่อนมาจาก App แล้ว
   const recent = claims.slice(0, 5);
 
@@ -278,38 +455,50 @@ export default function Dashboard({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 mt-3">
+            <div className="flex flex-nowrap items-center gap-2 mt-3 overflow-x-auto no-scrollbar pb-1">
               {user?.role && (
                 <span
-                  className="px-3 py-1 rounded-full text-xs font-semibold"
-                  style={{ background: "rgba(255,255,255,0.18)" }}
+                  className="shrink-0 whitespace-nowrap px-3 py-1 rounded-full text-xs font-semibold border"
+                  style={{
+                    background: ROLE_META[user?.roleKey]?.bg || "#EDF0F2",
+                    borderColor: ROLE_META[user?.roleKey]?.bg || "#EDF0F2",
+                    color: ROLE_META[user?.roleKey]?.fg || "#5B6672",
+                  }}
                 >
                   {user.role}
                 </span>
               )}
               {termLabel && (
                 <span
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
-                  style={{ background: "rgba(255,255,255,0.18)" }}
+                  className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1 rounded-full text-xs font-semibold border"
+                  style={{
+                    background: "#FFF0C2",
+                    borderColor: "#E7CC78",
+                    color: "#795D0B",
+                  }}
                 >
                   <CalendarDays size={13} />
                   ภาคการศึกษา {termLabel}
                 </span>
               )}
-            </div>
-
-            {/* ชิปสรุปเร็ว */}
-            <div className="flex flex-wrap items-center gap-2 mt-3">
               <span
-                className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
-                style={{ background: "rgba(255,255,255,0.14)" }}
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1 rounded-full text-xs font-semibold border"
+                style={{
+                  background: "#E9E4FF",
+                  borderColor: "#C9BDF4",
+                  color: "#57419B",
+                }}
               >
                 <Layers size={13} />
                 ทั้งหมด {claims.length} คำขอ
               </span>
               <span
-                className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
-                style={{ background: "rgba(255,255,255,0.14)" }}
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1 rounded-full text-xs font-semibold border"
+                style={{
+                  background: "#DDF3E7",
+                  borderColor: "#A9D7BB",
+                  color: "#286443",
+                }}
               >
                 <Clock3 size={13} />
                 สอนรวม {formatDuration(totalHours * 60)}
@@ -321,8 +510,11 @@ export default function Dashboard({
           <div
             className="rounded-2xl px-5 py-4 md:min-w-[17rem]"
             style={{
-              background: "rgba(255,255,255,0.14)",
-              border: "1px solid rgba(255,255,255,0.18)",
+              background:
+                "linear-gradient(90deg, #DCEEFF 0, #DCEEFF 5px, #FFFFFF 5px, #FFFFFF 100%)",
+              border: "1px solid #DCE8F2",
+              color: "#2B4965",
+              boxShadow: "0 8px 20px rgba(24, 67, 105, 0.12)",
             }}
           >
             <p className="flex items-center gap-1.5 text-xs opacity-85">
@@ -344,93 +536,9 @@ export default function Dashboard({
           </div>
         </div>
 
-        {/* แถบสัดส่วนสถานะ */}
-        {trackedTotal > 0 && (
-          <div className="relative mt-6">
-            <div
-              className="flex h-2.5 rounded-full overflow-hidden gap-0.5"
-              style={{ background: "rgba(255,255,255,0.15)" }}
-            >
-              {STAT_CARDS.map(({ key, bar }) =>
-                counts[key] > 0 ? (
-                  <div
-                    key={key}
-                    style={{
-                      width: `${(counts[key] / trackedTotal) * 100}%`,
-                      background: bar,
-                    }}
-                    title={`${STATUS_STYLE[key].label} ${counts[key]}`}
-                  />
-                ) : null
-              )}
-            </div>
-
-            <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[0.6875rem] opacity-85">
-              {STAT_CARDS.map(({ key, bar }) => (
-                <span key={key} className="flex items-center gap-1.5">
-                  <span
-                    className="w-2 h-2 rounded-full"
-                    style={{ background: bar }}
-                  />
-                  {STATUS_STYLE[key].label} {counts[key] || 0}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* ===== การ์ดสถานะ ===== */}
-      <div className="grid grid-cols-2 md:grid-cols-4 2xl:grid-cols-7 gap-4 mb-6">
-        {STAT_CARDS.map(({ key, icon: Icon, hint }) => {
-          const style = STATUS_STYLE[key];
-          const highlight = key === "Returned" && counts.Returned > 0;
-
-          return (
-            <button
-              type="button"
-              key={key}
-              onClick={() => goMyClaims && goMyClaims(key)}
-              className="group bg-white rounded-2xl p-4 md:p-5 text-left border transition-all hover:-translate-y-0.5 hover:shadow-md"
-              style={{
-                borderColor: highlight ? style.fg : C.border,
-                boxShadow: highlight ? `0 0 0 1px ${style.fg}` : undefined,
-              }}
-              title={`ดูคำขอที่${style.label}`}
-            >
-              <span className="flex items-start justify-between gap-2">
-                <span
-                  className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                  style={{ background: style.bg, color: style.fg }}
-                >
-                  <Icon size={18} />
-                </span>
-                <ArrowRight
-                  size={16}
-                  className="opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all"
-                  style={{ color: style.fg }}
-                />
-              </span>
-
-              <span
-                className="block text-3xl font-extrabold figure mt-3 leading-none"
-                style={{ color: C.ink }}
-              >
-                {counts[key] || 0}
-              </span>
-              <span
-                className="block text-sm font-semibold mt-1.5"
-                style={{ color: style.fg }}
-              >
-                {style.label}
-              </span>
-              <span className="block text-xs mt-0.5" style={{ color: C.sub }}>
-                {hint}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <div className="space-y-6">
 
       {/* ===== ต้องทำต่อ ===== */}
       {(counts.Returned > 0 || counts.Draft > 0) && (
@@ -486,7 +594,8 @@ export default function Dashboard({
       {/* ===== 2 คอลัมน์: รอบการยื่น + โควตาชั่วโมง ===== */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-8 items-start">
         {/* รอบการยื่น */}
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-3 space-y-6">
+          <div>
           <h3 className="font-bold mb-3" style={{ color: C.ink }}>
             รอบการยื่นปัจจุบัน
           </h3>
@@ -566,7 +675,7 @@ export default function Dashboard({
             {/* แถบเวลาของรอบ: ผ่านไปแล้วกี่ % / เหลือกี่วัน */}
             {progress && progress.daysLeft !== null && (
               <div className="mt-5">
-                <div className="flex items-center justify-between text-xs mb-1.5">
+                <div className="flex items-center justify-between text-[0.8125rem] sm:text-sm mb-1.5">
                   <span style={{ color: C.sub }}>
                     เปิด {thaiShortDate(openRound.openAt)}
                   </span>
@@ -600,123 +709,22 @@ export default function Dashboard({
               </div>
             )}
           </SectionCard>
+          </div>
+          <RequestStatusPanel counts={counts} goMyClaims={goMyClaims} />
         </div>
 
         {/* โควตาชั่วโมงสอน */}
         <div className="lg:col-span-2">
-          <h3 className="font-bold mb-3" style={{ color: C.ink }}>
-            โควตาชั่วโมงสอน
-          </h3>
-
-          <SectionCard className="p-5 md:p-6" hoverable={false}>
-            {quotaCourses.length > 0 ? (
-              <>
-                <div className="flex items-center justify-between mb-1">
-                  <span
-                    className="flex items-center gap-2 text-sm font-semibold"
-                    style={{ color: C.ink }}
-                  >
-                    <span
-                      className="w-8 h-8 rounded-xl flex items-center justify-center"
-                      style={{ background: C.tealSoft, color: C.tealDark }}
-                    >
-                      <BookOpen size={16} />
-                    </span>
-                    รวมทุกวิชา
-                  </span>
-                  <span className="text-sm font-bold figure" style={{ color: C.tealDark }}>
-                    {quotaSummary.used}/{quotaSummary.quota} ชม.
-                  </span>
-                </div>
-
-                <div
-                  className="h-2 rounded-full overflow-hidden mb-4"
-                  style={{ background: "#EEF2F5" }}
-                >
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.max(quotaSummary.percent, 2)}%`,
-                      background: quotaSummary.percent > 85 ? C.rose : gradient,
-                    }}
-                  />
-                </div>
-
-                <div className="flex flex-col gap-3.5">
-                  {quotaCourses.map((course) => (
-                    <div key={course.code}>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="min-w-0">
-                          <span
-                            className="text-sm font-bold"
-                            style={{ color: C.ink }}
-                          >
-                            {course.code}
-                          </span>
-                          {course.positionLabel && (
-                            <span
-                              className="text-xs ml-1.5"
-                              style={{ color: C.sub }}
-                            >
-                              · {course.positionLabel}
-                            </span>
-                          )}
-                        </span>
-                        <span
-                          className="text-xs font-semibold shrink-0 figure"
-                          style={{
-                            color:
-                              course.percent >= 100
-                                ? C.rose
-                                : course.percent > 85
-                                  ? C.orange
-                                  : C.sub,
-                          }}
-                        >
-                          {course.used}/{course.quota} ชม.
-                        </span>
-                      </div>
-                      <div
-                        className="h-1.5 rounded-full overflow-hidden"
-                        style={{ background: "#EEF2F5" }}
-                      >
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${Math.max(course.percent, 2)}%`,
-                            background: course.percent > 85 ? C.rose : C.teal,
-                          }}
-                        />
-                      </div>
-                      <p className="text-[0.6875rem] mt-1" style={{ color: C.sub }}>
-                        เหลือเบิกได้อีก{" "}
-                        <span className="font-semibold figure">
-                          {course.remaining}
-                        </span>{" "}
-                        ชม.
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <div className="py-6 text-center">
-                <div
-                  className="mx-auto mb-3 w-12 h-12 rounded-full flex items-center justify-center"
-                  style={{ background: C.tealSoft }}
-                >
-                  <BookOpen size={20} style={{ color: C.tealDark }} />
-                </div>
-                <p className="text-sm" style={{ color: C.sub }}>
-                  ยังไม่มีรายวิชาที่ได้รับมอบหมาย
-                </p>
-              </div>
-            )}
-          </SectionCard>
+          <QuotaPanel
+            quotaCourses={quotaCourses}
+            quotaSummary={quotaSummary}
+            gradient={gradient}
+          />
         </div>
       </div>
 
       {/* ===== คำขอล่าสุด ===== */}
+      <section className="min-w-0">
       <div className="flex items-end justify-between mb-3">
         <div>
           <h3 className="font-bold" style={{ color: C.ink }}>
@@ -872,6 +880,8 @@ export default function Dashboard({
           </div>
         )}
       </SectionCard>
+      </section>
+      </div>
     </div>
   );
 }

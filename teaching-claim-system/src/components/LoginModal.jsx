@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { X, GraduationCap, Mail, Lock, Eye, EyeOff } from "lucide-react";
+import { X, FileSignature, Mail, Lock, Eye, EyeOff } from "lucide-react";
 import { C } from "../theme";
 
 export default function LoginModal({ open, onClose }) {
@@ -35,7 +35,7 @@ export default function LoginModal({ open, onClose }) {
 
         <div className="flex flex-col items-center text-center mb-6">
           <div className="w-14 h-14 rounded-full flex items-center justify-center mb-4" style={{ background: C.roseSoft }}>
-            <GraduationCap size={26} style={{ color: C.rose }} />
+            <FileSignature size={26} style={{ color: C.rose }} />
           </div>
           <h2 className="font-extrabold text-xl" style={{ color: C.ink }}>เข้าสู่ระบบ</h2>
           <p className="text-sm mt-1" style={{ color: C.sub }}>

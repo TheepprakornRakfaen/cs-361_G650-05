@@ -19,12 +19,13 @@ import {
   ChevronDown,
   CheckCircle2,
   ArrowRight,
+  ArrowUp,
 } from "lucide-react";
 import { C } from "../theme";
 import SectionCard from "../components/SectionCard";
 import Select from "../components/Select";
 import HeroCarousel from "../components/HeroCarousel";
-import { scrollToSection } from "../utils/scroll";
+import { scrollToSection, scrollToTop } from "../utils/scroll";
 import { FAQS } from "../data/searchIndex";
 import {
   SCOPE,
@@ -319,7 +320,7 @@ function RoundStatus({ rounds }) {
 // CSS อยู่ในตัวไฟล์นี้ ไม่ต้องแก้ index.css
 const HOME_FX_CSS = `
 .rv-hidden { opacity: 0; transform: translateY(40px); }
-.rv-in { animation: rvUp 0.75s cubic-bezier(0.22, 0.61, 0.36, 1) backwards; }
+.rv-in { animation: rvUp 0.75s cubic-bezier(0.22, 0.61, 0.36, 1) var(--rv-delay, 0ms) both; }
 @keyframes rvUp {
   from { opacity: 0; transform: translateY(40px); }
   to { opacity: 1; transform: none; }
@@ -357,7 +358,9 @@ function useScrollReveal() {
     if (typeof window === "undefined" || !("IntersectionObserver" in window)) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
+    const scrollRoot = document.querySelector("main");
     const els = REVEAL_IDS.map((id) => document.getElementById(id)).filter(Boolean);
+    const revealOrder = new Map(els.map((el, index) => [el, index]));
     els.forEach((el) => el.classList.add("rv-hidden"));
 
     const io = new IntersectionObserver(
@@ -365,13 +368,24 @@ function useScrollReveal() {
         entries.forEach((e) => {
           if (!e.isIntersecting) return;
           const el = e.target;
+          el.style.setProperty(
+            "--rv-delay",
+            `${(revealOrder.get(el) % 3) * 90}ms`,
+          );
           el.classList.remove("rv-hidden");
           el.classList.add("rv-in");
-          el.addEventListener("animationend", () => el.classList.remove("rv-in"), { once: true });
+          el.addEventListener(
+            "animationend",
+            () => {
+              el.classList.remove("rv-in");
+              el.style.removeProperty("--rv-delay");
+            },
+            { once: true },
+          );
           io.unobserve(el);
         });
       },
-      { threshold: 0.06 },
+      { root: scrollRoot, rootMargin: "0px 0px -48px 0px", threshold: 0.01 },
     );
     els.forEach((el) => io.observe(el));
 
@@ -393,7 +407,21 @@ const QUICK_NAV = [
 
 export default function Home({ isLoggedIn = false, goCreate, onLogin, rounds = [] }) {
   const [openFaq, setOpenFaq] = useState(null);
+  const [showBackToTop, setShowBackToTop] = useState(false);
   useScrollReveal();
+
+  useLayoutEffect(() => {
+    const main = document.querySelector("main");
+    if (!main) return;
+
+    const updateVisibility = () => {
+      setShowBackToTop(main.scrollTop > 280);
+    };
+
+    updateVisibility();
+    main.addEventListener("scroll", updateVisibility, { passive: true });
+    return () => main.removeEventListener("scroll", updateVisibility);
+  }, []);
 
   return (
     <div className="w-full">
@@ -1200,6 +1228,19 @@ export default function Home({ isLoggedIn = false, goCreate, onLogin, rounds = [
       </div>
 
       </Wrap>
+
+      {showBackToTop && (
+        <button
+          type="button"
+          onClick={scrollToTop}
+          aria-label="กลับขึ้นไปเปลี่ยนหัวข้อ"
+          title="กลับขึ้นไปเปลี่ยนหัวข้อ"
+          className="fixed bottom-6 right-6 z-50 flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+          style={{ background: C.tealDark, color: "#FFFFFF" }}
+        >
+          <ArrowUp size={20} />
+        </button>
+      )}
     </div>
   );
 }
