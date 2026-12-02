@@ -43,6 +43,11 @@ import {
   slaLevel,
 } from "../utils/sla";
 import { detectClaimAnomalies, buildDuplicateIndex } from "../utils/anomalyDetector";
+import {
+  createSearchIndex,
+  matchesSearch,
+  normalizeSearchQuery,
+} from "../utils/searchIndex";
 
 // ตัวกรองพิเศษ: คำขอที่ผู้ตรวจสอบขอให้ผู้อนุมัติตรวจสอบหลักฐาน (ยังเป็นสถานะ 2 · claim.escalation มาจาก App)
 const ESCALATED = "ESCALATED";
@@ -56,6 +61,18 @@ const SUMMARY = [
   STATUS.PAID,
   STATUS.REJECTED,
 ];
+
+const STATUS_CARDS = SUMMARY.flatMap((key) =>
+  key === STATUS.REVIEWED ? [key, ESCALATED] : [key]
+);
+
+const DB_STATUSES = {
+  [STATUS.SUBMITTED]: 1,
+  [STATUS.REVIEWED]: 2,
+  [STATUS.APPROVED]: 3,
+  [STATUS.REJECTED]: 4,
+  [STATUS.RETURNED]: 5,
+};
 
 const PAGE_SIZE = 10;
 
@@ -125,6 +142,19 @@ export default function ReviewQueue({
   const queue = useMemo(
     () => claims.filter((c) => QUEUE_STATUSES.includes(c.status)),
     [claims]
+  );
+
+  const searchIndex = useMemo(
+    () =>
+      createSearchIndex(queue, [
+        "code",
+        "id",
+        "courseCode",
+        "courseName",
+        "claimantName",
+        "claimantEmail",
+      ]),
+    [queue],
   );
 
   const termOptions = useMemo(
@@ -235,7 +265,7 @@ export default function ReviewQueue({
   );
 
   const rows = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
+    const keyword = normalizeSearchQuery(query);
 
     return scoped
       .filter((c) =>
@@ -253,18 +283,14 @@ export default function ReviewQueue({
         return true;
       })
       .filter(
-        (c) =>
-          !keyword ||
-          [c.code, c.id, c.courseCode, c.courseName, c.claimantName, c.claimantEmail]
-            .map((v) => String(v || "").toLowerCase())
-            .some((v) => v.includes(keyword))
+        (c) => matchesSearch(searchIndex, c.id, keyword)
       )
       .sort(
         (a, b) =>
           new Date(a.submittedAt || a.createdAt || 0).getTime() -
           new Date(b.submittedAt || b.createdAt || 0).getTime()
       );
-  }, [scoped, statusFilter, anomalyFilter, query, anomalyMap]);
+  }, [scoped, statusFilter, anomalyFilter, query, anomalyMap, searchIndex]);
 
   const escalatedCount = useMemo(
     () => scoped.filter((c) => c.escalation).length,
@@ -272,23 +298,11 @@ export default function ReviewQueue({
   );
 
   // การ์ด "ขอให้ตรวจสอบหลักฐาน" ต่อจาก "ตรวจแล้ว รออนุมัติ" (ทุกบทบาทที่เห็นคิว)
-  const statusCards = SUMMARY.flatMap((key) =>
-    key === STATUS.REVIEWED ? [key, ESCALATED] : [key]
-  );
-
   useEffect(() => {
     setPage(1);
   }, [query, statusFilter, termFilter, courseFilter, claimantFilter, roleFilter, anomalyFilter]);
 
   // แปลงสถานะ UI เป็น status ของ Database
-  const dbStatuses = {
-    [STATUS.SUBMITTED]: 1,
-    [STATUS.REVIEWED]: 2,
-    [STATUS.APPROVED]: 3,
-    [STATUS.REJECTED]: 4,
-    [STATUS.RETURNED]: 5,
-  };
-
   // Filter บางประเภทต้องใช้ข้อมูลทั้งคิว
   // จึงให้ใช้ Client-side ต่อไปก่อน
   const serverMode =
@@ -336,7 +350,7 @@ export default function ReviewQueue({
         }
 
         if (statusFilter !== "All") {
-          filters.status = dbStatuses[statusFilter];
+          filters.status = DB_STATUSES[statusFilter];
         }
 
         if (selectedTermId != null) {
@@ -674,7 +688,7 @@ export default function ReviewQueue({
           aria-label="กรองตามสถานะ"
         >
           <option value="All">ทุกสถานะ</option>
-          {statusCards.map((key) => (
+          {STATUS_CARDS.map((key) => (
             <option key={key} value={key}>
               {cardStyle(key).label}
             </option>
@@ -697,10 +711,10 @@ export default function ReviewQueue({
       {/* Status Summary KPI Cards */}
       <div
         className={`grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3 ${
-          statusCards.length > 6 ? "xl:grid-cols-7" : "xl:grid-cols-6"
+          STATUS_CARDS.length > 6 ? "xl:grid-cols-7" : "xl:grid-cols-6"
         }`}
       >
-        {statusCards.map((key) => {
+        {STATUS_CARDS.map((key) => {
           const style = cardStyle(key);
           const active = statusFilter === key;
 

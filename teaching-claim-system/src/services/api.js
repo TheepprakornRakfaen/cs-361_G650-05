@@ -2,6 +2,7 @@ import { getIdToken } from "./auth";
 import { getDevUser } from "./devAuth";
 import { devMockRequest } from "./devMockApi";
 import { ESCALATE_TAG } from "../data/workflow";
+import { dedupeInFlightRequest } from "../utils/requestDeduper";
 
 const API_URL = import.meta.env.VITE_API_URL?.replace(/\/$/, "");
 
@@ -23,8 +24,16 @@ async function parseResponse(response) {
 
 async function apiRequest(path, options = {}) {
   // โหมดทดลองตอน dev → ใช้ข้อมูลจำลอง ไม่เรียก backend จริง (ดู devAuth.js)
-  if (getDevUser()) {
-    return devMockRequest(path, options);
+  const devUser = getDevUser();
+  if (devUser) {
+    const mockRequest = () => devMockRequest(path, options);
+    const method = (options.method || "GET").toUpperCase();
+    return method === "GET"
+      ? dedupeInFlightRequest(
+          `dev:${devUser.username}:${path}`,
+          mockRequest,
+        )
+      : mockRequest();
   }
 
   if (!API_URL) {
@@ -64,52 +73,62 @@ async function apiRequest(path, options = {}) {
   const isClaimsRequest = import.meta.env.DEV && path.startsWith("/api/claims");
 
   const method = fetchOptions.method || "GET";
+  const requestUrl = `${API_URL}${path}`;
+  const performRequest = async () => {
+    if (isClaimsRequest) {
+      console.log(`[API] ${method} ${path} body:`, requestBody ?? "(no body)");
+    }
 
-  if (isClaimsRequest) {
-    console.log(`[API] ${method} ${path} body:`, requestBody ?? "(no body)");
-  }
+    const response = await fetch(requestUrl, {
+      ...fetchOptions,
+      headers: finalHeaders,
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...fetchOptions,
-    headers: finalHeaders,
+      ...(body !== undefined
+        ? {
+            body: requestBody,
+          }
+        : {}),
+    });
 
-    ...(body !== undefined
-      ? {
-          body: requestBody,
-        }
-      : {}),
-  });
+    const data = await parseResponse(response);
 
-  const data = await parseResponse(response);
+    if (isClaimsRequest) {
+      console.log(`[API] ${method} ${path} → ${response.status}`, data);
+    }
 
-  if (isClaimsRequest) {
-    console.log(`[API] ${method} ${path} → ${response.status}`, data);
-  }
+    /*
+     * 401 = token หมดอายุ/ไม่ถูกต้อง → แจ้ง App ให้พาไปหน้า Login
+     * (403 = ล็อกอินอยู่แต่ไม่มีสิทธิ์ → ให้หน้านั้นแสดงข้อความเอง ไม่ต้องออกจากระบบ)
+     */
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+    }
 
-  /*
-   * 401 = token หมดอายุ/ไม่ถูกต้อง → แจ้ง App ให้พาไปหน้า Login
-   * (403 = ล็อกอินอยู่แต่ไม่มีสิทธิ์ → ให้หน้านั้นแสดงข้อความเอง ไม่ต้องออกจากระบบ)
-   */
-  if (response.status === 401) {
-    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
-  }
+    if (!response.ok) {
+      const error = new Error(
+        data?.message ||
+          (response.status === 403
+            ? "คุณไม่มีสิทธิ์ดำเนินการนี้"
+            : `API error ${response.status}`),
+      );
 
-  if (!response.ok) {
-    const error = new Error(
-      data?.message ||
-        (response.status === 403
-          ? "คุณไม่มีสิทธิ์ดำเนินการนี้"
-          : `API error ${response.status}`),
-    );
+      error.status = response.status;
+      error.data = data;
+      throw error;
+    }
 
-    error.status = response.status;
+    return data;
+  };
 
-    error.data = data;
+  const canDeduplicate =
+    method === "GET" &&
+    body === undefined &&
+    Object.keys(headers).length === 0 &&
+    Object.keys(fetchOptions).every((key) => key === "method");
 
-    throw error;
-  }
-
-  return data;
+  return canDeduplicate
+    ? dedupeInFlightRequest(`${token}:${requestUrl}`, performRequest)
+    : performRequest();
 }
 
 /*
