@@ -28,7 +28,6 @@ SQL Migration อยู่ที่:
 | `003_claim_paid_status.sql` | เพิ่มสถานะ Claim Paid |
 | `004_add_claim_paid_at.sql` | เพิ่มคอลัมน์ `paid_at` |
 | `005_reference_seed.sql` | เพิ่มประเภทค่าตอบแทนเริ่มต้นโดยไม่เขียนทับข้อมูลเดิม |
-| `006_demo_reset_december.sql` | **Demo เท่านั้น** ล้างข้อมูลทุกตาราง แล้วใส่ข้อมูลทดสอบช่วงธันวาคม 2026 (คำร้องครบทุกสถานะ) — ข้ามใน `SEED_MODE=reference` |
 | `_archive/` | เก็บ Migration รุ่นเก่าสำหรับอ้างอิง |
 
 Migration Runner จะอ่านไฟล์ `.sql` ตามลำดับชื่อ และไม่รัน Migration ที่บันทึกว่า Applied หรือ Baselined แล้วซ้ำ

@@ -23,33 +23,6 @@ import Pagination from "../components/Pagination";
 import { STATUS_STYLE } from "../theme";
 import { DELETABLE_STATUSES } from "../data/workflow";
 import { downloadCsv } from "../utils/csv";
-import {
-  createSearchIndex,
-  matchesSearch,
-  normalizeSearchQuery,
-} from "../utils/searchIndex";
-
-const PAGE_SIZE = 10;
-const STATUS_KEYS = [
-  "Draft",
-  "Submitted",
-  "Reviewed",
-  "Returned",
-  "Approved",
-  "Paid",
-  "Rejected",
-];
-const STATUS_CARDS = STATUS_KEYS.map((key) => [
-  key,
-  STATUS_STYLE[key].label,
-  STATUS_STYLE[key].bg,
-  STATUS_STYLE[key].fg,
-]);
-
-const termSortKey = (label) => {
-  const [semester, year] = String(label).split("/");
-  return Number(year || 0) * 10 + Number(semester || 0);
-};
 
 export default function MyClaims({
   claims = [],
@@ -78,9 +51,8 @@ export default function MyClaims({
     useState("All");
 
   // ถ้าคำขอไม่มีข้อมูลภาคเลย อย่าตั้งค่าเริ่มต้นเป็นภาคปัจจุบัน ไม่งั้นตารางจะว่าง
-  const hasTermData = useMemo(
-    () => claims.some((claim) => claim.termLabel),
-    [claims],
+  const hasTermData = claims.some(
+    (claim) => claim.termLabel
   );
 
   const termFilter =
@@ -88,6 +60,13 @@ export default function MyClaims({
     (hasTermData && currentTermLabel
       ? currentTermLabel
       : "All");
+
+  // "1/2569" → เรียงปีใหม่ก่อน แล้วภาคมากก่อน
+  const termSortKey = (label) => {
+    const [semester, year] =
+      String(label).split("/");
+    return Number(year || 0) * 10 + Number(semester || 0);
+  };
 
   const termOptions = useMemo(() => {
     const labels = new Set([
@@ -118,11 +97,6 @@ export default function MyClaims({
             claim.courseCode === courseFilter)
       ),
     [claims, termFilter, courseFilter]
-  );
-
-  const searchIndex = useMemo(
-    () => createSearchIndex(claims, ["id", "code", "termLabel", "courseCode"]),
-    [claims],
   );
 
   // รายวิชาที่มีคำขอในภาคที่เลือก + วิชาที่สอนในภาคปัจจุบัน
@@ -170,10 +144,24 @@ export default function MyClaims({
   }, [scoped]);
 
   const filtered = useMemo(() => {
-    const keyword = normalizeSearchQuery(query);
+    const keyword =
+      query.trim().toLowerCase();
 
     return scoped.filter((claim) => {
-      const matchesQuery = matchesSearch(searchIndex, claim.id, keyword);
+      const matchesQuery =
+        keyword === "" ||
+        String(claim.id)
+          .toLowerCase()
+          .includes(keyword) ||
+        String(claim.code || "")
+          .toLowerCase()
+          .includes(keyword) ||
+        String(claim.termLabel || "")
+          .toLowerCase()
+          .includes(keyword) ||
+        String(claim.courseCode || "")
+          .toLowerCase()
+          .includes(keyword);
 
       const matchesStatus =
         statusFilter === "All" ||
@@ -186,7 +174,6 @@ export default function MyClaims({
     });
   }, [
     scoped,
-    searchIndex,
     query,
     statusFilter,
   ]);
@@ -208,6 +195,7 @@ export default function MyClaims({
   };
 
   // แบ่งหน้าละ 10 รายการ
+  const PAGE_SIZE = 10;
   const [page, setPage] = useState(1);
 
   // เปลี่ยนตัวกรอง/คำค้นหา → กลับไปหน้าแรก
@@ -227,6 +215,23 @@ export default function MyClaims({
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE
   );
+
+  const STATUS_KEYS = [
+    "Draft",
+    "Submitted",
+    "Reviewed",
+    "Returned",
+    "Approved",
+    "Paid",
+    "Rejected",
+  ];
+
+  const statusCards = STATUS_KEYS.map((key) => [
+    key,
+    STATUS_STYLE[key].label,
+    STATUS_STYLE[key].bg,
+    STATUS_STYLE[key].fg,
+  ]);
 
   return (
     <div>
@@ -403,7 +408,7 @@ export default function MyClaims({
 
       {/* Status Summary */}
       <div className="grid grid-cols-3 md:grid-cols-4 2xl:grid-cols-7 gap-2.5 md:gap-4 mb-6 md:mb-8">
-        {STATUS_CARDS.map(
+        {statusCards.map(
           ([key, label, bg, fg]) => (
             <button
               type="button"

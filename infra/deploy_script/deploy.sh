@@ -26,10 +26,6 @@
 # ตัวแปรที่เปลี่ยนค่าได้ (มีค่าตั้งต้นให้): PREFIX, NET_STACK, BACKEND_STACK,
 #   FUNCTION_PREFIX, CORS_ORIGIN, ARTIFACT_BUCKET, AWS_REGION
 #
-# build ใช้ cache: Lambda ที่โค้ดไม่เปลี่ยนจะไม่ถูก build และไม่ถูกอัปเดตซ้ำ (ดู build.sh)
-#   CLEAN=1 = ลบ build/ แล้ว build ใหม่ทุกตัว
-# แก้แค่โค้ด Lambda / backend.yaml / ไฟล์ SQL หลัง deploy แล้ว ใช้ update.sh จะเร็วกว่า
-#
 # ใช้: bash infra/deploy_script/deploy.sh
 # =====================================================================
 set -euo pipefail
@@ -146,8 +142,6 @@ if [ "$FN_ERROR" != "None" ]; then
   exit 1
 fi
 rm -f "$RESULT_FILE"
-# จดว่า migration ชุดนี้รันสำเร็จแล้ว update.sh จะได้ไม่รันซ้ำถ้าไฟล์ SQL ไม่เปลี่ยน
-cp "$ROOT/build/.hash/migrate" "$ROOT/build/.hash/migrate.applied" 2>/dev/null || true
 
 # ---------- 6) ผู้ใช้ทดสอบใน Cognito ----------
 # ข้ามถ้าไม่ได้ตั้ง SEED_PASSWORD (รหัสผ่านไม่ถูกเขียนไว้ในไฟล์ จะได้ไม่หลุดเข้า git)

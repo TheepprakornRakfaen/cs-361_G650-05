@@ -191,10 +191,7 @@ export default function AdminOverview({
               {user?.role && (
                 <span
                   className="px-3 py-1 rounded-full text-xs font-semibold"
-                  style={{
-                    background: ROLE_META[user?.roleKey]?.bg || "#EDF0F2",
-                    color: ROLE_META[user?.roleKey]?.fg || "#5B6672",
-                  }}
+                  style={{ background: "rgba(255,255,255,0.18)" }}
                 >
                   {user.role}
                 </span>
@@ -202,10 +199,7 @@ export default function AdminOverview({
               {termLabel && (
                 <span
                   className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
-                  style={{
-                    background: "#FFF0C2",
-                    color: "#795D0B",
-                  }}
+                  style={{ background: "rgba(255,255,255,0.18)" }}
                 >
                   <CalendarDays size={13} />
                   ภาคการศึกษา {termLabel}
@@ -218,11 +212,8 @@ export default function AdminOverview({
             <div
               className="rounded-2xl px-5 py-4 md:min-w-[17rem]"
               style={{
-                background:
-                  "linear-gradient(90deg, #DCEEFF 0, #DCEEFF 5px, #FFFFFF 5px, #FFFFFF 100%)",
-                border: "1px solid #DCE8F2",
-                color: "#2B4965",
-                boxShadow: "0 8px 20px rgba(24, 67, 105, 0.12)",
+                background: "rgba(255,255,255,0.14)",
+                border: "1px solid rgba(255,255,255,0.18)",
               }}
             >
               <p className="flex items-center gap-1.5 text-xs opacity-85">
@@ -276,11 +267,61 @@ export default function AdminOverview({
         </div>
       )}
 
+      {/* ===== การ์ดสถานะ ===== */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 mb-8">
+        {cards.map(({ key, label, value, icon: Icon, style, hint }) => {
+          const highlight = key === "overdue" && value > 0;
+
+          return (
+            <button
+              type="button"
+              key={key}
+              onClick={() => goReview?.(key === "overdue" ? STATUS.SUBMITTED : key)}
+              className="group bg-white rounded-2xl p-4 md:p-5 text-left border transition-all hover:-translate-y-0.5 hover:shadow-md"
+              style={{
+                borderColor: highlight ? style.fg : C.border,
+                boxShadow: highlight ? `0 0 0 1px ${style.fg}` : undefined,
+              }}
+              title={`ดูคำขอ${label}`}
+            >
+              <span className="flex items-start justify-between gap-2">
+                <span
+                  className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ background: style.bg, color: style.fg }}
+                >
+                  <Icon size={18} />
+                </span>
+                <ArrowRight
+                  size={16}
+                  className="opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all"
+                  style={{ color: style.fg }}
+                />
+              </span>
+
+              <span
+                className="block text-3xl font-extrabold figure mt-3 leading-none"
+                style={{ color: C.ink }}
+              >
+                {loading ? "–" : value}
+              </span>
+              <span className="block text-sm font-semibold mt-1.5" style={{ color: style.fg }}>
+                {label}
+              </span>
+              <span className="block text-xs mt-0.5" style={{ color: C.sub }}>
+                {hint}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       <div
-        className="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-8 items-start"
+        className={`grid grid-cols-1 gap-6 mb-8 ${
+          canSeeAudit ? "xl:grid-cols-[3fr_2fr]" : ""
+        }`}
       >
         {/* ===== รอนานที่สุด ===== */}
-        <div className="min-w-0 lg:col-span-3">
+        <div className="min-w-0">
           <div className="flex items-end justify-between mb-3">
             <div>
               <h3 className="font-bold" style={{ color: C.ink }}>
@@ -364,82 +405,7 @@ export default function AdminOverview({
           </SectionCard>
         </div>
 
-        <div className="min-w-0 space-y-6 lg:col-span-2">
-          {/* ===== เส้นทางสถานะคำขอ ===== */}
-          <SectionCard className="p-4" hoverable={false}>
-            <div className="mb-3">
-              <h3 className="font-bold" style={{ color: C.ink }}>
-                สถานะคำขอ
-              </h3>
-              <p className="text-xs mt-0.5" style={{ color: C.sub }}>
-                เลือกสถานะเพื่อเปิดคิวคำขอ
-              </p>
-            </div>
-
-            <div className="relative">
-              <span
-                aria-hidden="true"
-                className="absolute left-[1.375rem] top-5 bottom-5 w-px"
-                style={{ background: C.border }}
-              />
-              <div className="relative flex flex-col gap-1">
-                {cards.map(({ key, label, value, icon: Icon, style, hint }) => {
-                  const highlight = key === "overdue" && value > 0;
-
-                  return (
-                    <button
-                      type="button"
-                      key={key}
-                      onClick={() =>
-                        goReview?.(key === "overdue" ? STATUS.SUBMITTED : key)
-                      }
-                      className="group flex w-full items-start gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[#F5F8FA]"
-                      style={{
-                        background: highlight ? "#FFF7ED" : undefined,
-                      }}
-                      title={`ดูคำขอ${label}`}
-                    >
-                      <span
-                        className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-4 border-white"
-                        style={{ background: style.bg, color: style.fg }}
-                      >
-                        <Icon size={15} />
-                      </span>
-                      <span className="min-w-0 flex-1 pt-0.5">
-                        <span className="flex items-center justify-between gap-2">
-                          <span
-                            className="truncate text-sm font-semibold"
-                            style={{ color: style.fg }}
-                          >
-                            {label}
-                          </span>
-                          <span
-                            className="figure text-sm font-bold"
-                            style={{ color: C.ink }}
-                          >
-                            {loading ? "–" : value}
-                          </span>
-                        </span>
-                        <span
-                          className="mt-0.5 block text-xs leading-5"
-                          style={{ color: C.sub }}
-                        >
-                          {hint}
-                        </span>
-                      </span>
-                      <ArrowRight
-                        size={14}
-                        className="mt-1 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                        style={{ color: style.fg }}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </SectionCard>
-
-          {/* ===== กิจกรรมล่าสุด ===== */}
+        {/* ===== กิจกรรมล่าสุด ===== */}
         {canSeeAudit && (
           <div className="min-w-0">
             <div className="flex items-end justify-between mb-3">
@@ -500,7 +466,6 @@ export default function AdminOverview({
             </SectionCard>
           </div>
         )}
-        </div>
       </div>
 
       {/* ===== สรุปตามรายวิชา ===== */}

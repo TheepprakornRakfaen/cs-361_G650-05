@@ -31,7 +31,7 @@ export const GROUP_TO_ROLE = {
 
 export const ROLE_META = {
   [ROLE.TEACHER]: { label: "อาจารย์ผู้สอน", bg: "#E8F0FA", fg: "#1E5687" },
-  [ROLE.TA]: { label: "ผู้ช่วยสอน (TA)", bg: "#FFF3D6", fg: "#946200" },
+  [ROLE.TA]: { label: "ผู้ช่วยสอน (TA)", bg: "#E8F0FA", fg: "#1E5687" },
   [ROLE.REVIEWER]: { label: "เจ้าหน้าที่ตรวจสอบ", bg: "#F1EFFB", fg: "#6E62C9" },
   [ROLE.APPROVER]: { label: "ผู้อนุมัติ", bg: "#DFF5E6", fg: "#1E8E4F" },
   [ROLE.ADMIN]: { label: "ผู้ดูแลระบบ", bg: "#FBEEE5", fg: "#C4622D" },

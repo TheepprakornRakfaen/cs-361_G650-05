@@ -858,85 +858,13 @@ export async function devMockRequest(path, options = {}) {
                 : P.CLAIM_CREATE,
           );
 
-          let list =
+          const list =
             scope === "review" || scope === "report"
               ? claims
                   .filter((c) => c.status !== "DRAFT")
                   .map((c) => redactClaim(user, c))
               : claims.filter((c) => c.owner_sub === user?.cognitoSub);
-
-          const keyword = (url.searchParams.get("q") || "").trim().toLowerCase();
-          if (keyword) {
-            list = list.filter((claim) =>
-              [
-                claim.code,
-                claim.id,
-                claim.course_code,
-                claim.course_name,
-                claim.claimant_name,
-                claim.claimant_email,
-              ]
-                .map((value) => String(value || "").toLowerCase())
-                .some((value) => value.includes(keyword)),
-            );
-          }
-
-          const dbStatus = url.searchParams.get("status");
-          const statusById = {
-            "1": "SUBMITTED",
-            "2": "REVIEWED",
-            "3": "APPROVED",
-            "4": "REJECTED",
-            "5": "RETURNED",
-          };
-          if (dbStatus) {
-            const status = statusById[dbStatus] || dbStatus;
-            list = list.filter((claim) => claim.status === status);
-          }
-
-          const termId = url.searchParams.get("term_id");
-          if (termId) {
-            list = list.filter(
-              (claim) =>
-                String(claim.academic_term ?? claim.term_id ?? "") === termId,
-            );
-          }
-
-          const claimant = url.searchParams.get("claimant");
-          if (claimant) {
-            list = list.filter((claim) => claim.claimant_name === claimant);
-          }
-
-          const sortBy = url.searchParams.get("sort_by");
-          if (sortBy === "submitted_at") {
-            const direction =
-              url.searchParams.get("sort_order") === "desc" ? -1 : 1;
-            list.sort(
-              (a, b) =>
-                direction *
-                (new Date(a.submitted_at || 0) -
-                  new Date(b.submitted_at || 0)),
-            );
-          }
-
-          const total = list.length;
-          const page = Math.max(
-            1,
-            Number.parseInt(url.searchParams.get("page") || "1", 10) || 1,
-          );
-          const pageSizeValue = url.searchParams.get("page_size");
-          const pageSize = pageSizeValue
-            ? Math.max(1, Number.parseInt(pageSizeValue, 10) || 1)
-            : null;
-          if (pageSize) {
-            list = list.slice((page - 1) * pageSize, page * pageSize);
-          }
-
-          return {
-            claims: clone(list),
-            total,
-            ...(pageSize ? { page, page_size: pageSize } : {}),
-          };
+          return { claims: clone(list) };
         }
 
         if (method === "POST") {

@@ -94,16 +94,16 @@ export default function Assignments({
                       {course.code}
                     </p>
 
-                    <p className="text-base mt-0.5" style={{ color: C.sub }}>
+                    <p className="text-sm mt-0.5" style={{ color: C.sub }}>
                       {course.name}
                     </p>
 
-                    <p className="text-sm mt-1" style={{ color: C.sub }}>
+                    <p className="text-xs mt-1" style={{ color: C.sub }}>
                       ตอน {course.section}
                     </p>
 
                     <p
-                      className="text-sm font-semibold mt-1.5"
+                      className="text-xs font-semibold mt-1.5"
                       style={{ color: C.tealDark }}
                     >
                       {course.positionLabel}
@@ -112,7 +112,7 @@ export default function Assignments({
                 </div>
 
                 <div
-                  className="flex items-center justify-between text-sm mb-1.5"
+                  className="flex items-center justify-between text-xs mb-1.5"
                   style={{ color: C.sub }}
                 >
                   <span>ชั่วโมงที่มีข้อมูล {used} ชม.</span>
@@ -131,7 +131,7 @@ export default function Assignments({
                 </div>
 
                 <div
-                  className="flex items-center justify-between text-sm mb-4"
+                  className="flex items-center justify-between text-xs mb-4"
                   style={{ color: C.sub }}
                 >
                   <span>{percentage}% ของข้อมูลชั่วโมง</span>

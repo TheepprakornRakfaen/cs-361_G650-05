@@ -6,7 +6,6 @@ import {
   startDevSession,
   getDevRole,
 } from "../services/devAuth";
-import { ROLE_META } from "../data/roles";
 
 /*
  * ปุ่มสลับบทบาทในโหมดทดลอง — มุมล่างขวา แสดงเฉพาะผู้ใช้ทดลอง
@@ -31,39 +30,28 @@ export default function DevRoleSwitcher({ user, onSwitch }) {
       {open && (
         <div
           className="mb-2 w-56 rounded-xl border bg-white p-1.5 shadow-lg"
-          style={{ borderColor: ROLE_META[current]?.bg || "#DCEEF2" }}
+          style={{ borderColor: "#F0B37E" }}
         >
-          {options.map(({ role, label }) => {
-            const roleMeta = ROLE_META[role];
-
-            return (
-              <button
-                key={role}
-                type="button"
-                onClick={() => pick(role)}
-                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left font-semibold hover:bg-[#F5F8FA]"
-                style={{
-                  background: role === current ? roleMeta?.bg : undefined,
-                  color: roleMeta?.fg || "#5B6672",
-                }}
-              >
-                {label}
-                {role === current && <Check size={14} />}
-              </button>
-            );
-          })}
+          {options.map(({ role, label }) => (
+            <button
+              key={role}
+              type="button"
+              onClick={() => pick(role)}
+              className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left font-semibold hover:bg-[#FDEBDD]"
+              style={{ color: "#B4531A" }}
+            >
+              {label}
+              {role === current && <Check size={14} />}
+            </button>
+          ))}
         </div>
       )}
 
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 rounded-full border px-3 py-2 font-bold shadow"
-        style={{
-          background: ROLE_META[current]?.bg || "#EDF0F2",
-          borderColor: ROLE_META[current]?.bg || "#EDF0F2",
-          color: ROLE_META[current]?.fg || "#5B6672",
-        }}
+        className="flex items-center gap-1.5 rounded-full border bg-[#FFF8F1] px-3 py-2 font-bold shadow"
+        style={{ borderColor: "#F0B37E", color: "#B4531A" }}
         aria-expanded={open}
       >
         <FlaskConical size={14} />

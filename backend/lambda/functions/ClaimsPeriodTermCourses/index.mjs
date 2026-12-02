@@ -193,30 +193,7 @@ async function getPeriods(termId, all, page) {
 // ---------------------------------------------------------------------
 // GET /api/courses : section + โควตาชั่วโมงของผู้ใช้คนนั้น จาก section_staff.hour / max_hour
 // ---------------------------------------------------------------------
-// แบ่งหน้าแบบใส่ LIMIT/OFFSET ไว้ใน SQL เอง (ใช้กับ query ที่ต้องตัดหน้าใน subquery)
-// SQL ต้องอ้าง LIMIT เป็น $(n+1) และ OFFSET เป็น $(n+2) และมี total_count เหมือน queryPage
-async function queryPageInner(sql, params, { limit, offset }, countSql) {
-  const { rows } = await pool.query(sql, [...params, limit, offset]);
-
-  let total = rows.length ? Number(rows[0].total_count) : 0;
-  // offset เลยแถวสุดท้าย → ไม่มีแถวให้อ่าน total จึงนับแยก
-  if (!rows.length && offset > 0) {
-    total = Number((await pool.query(countSql, params)).rows[0].total);
-  }
-  rows.forEach((r) => delete r.total_count);
-
-  return { rows, total };
-}
-
 async function getCourses(cognitoSub, termId, all, page, search, staff) {
-  // V6-02: ไม่ได้กรองสถานะผู้สอน (staff ว่าง) → แบ่งหน้าก่อน แล้วค่อยรวมผู้สอนเฉพาะแถวในหน้านั้น
-  //   เดิม LATERAL ด้านล่างรวม section_staff ของทุก section ในภาค (หลายร้อยครั้ง) แล้วค่อยตัด LIMIT
-  //   ผลลัพธ์ (คอลัมน์ ลำดับแถว total) เหมือนเดิมทุกอย่าง
-  // ถ้ากรอง staff ต้องรู้ค่ารวมของทุก section ก่อนกรอง จึงใช้ query เดิมด้านล่าง
-  if (!staff) {
-    return getCoursesPagedFirst(cognitoSub, termId, all, page, search);
-  }
-
   // agg = รวมทุกคนใน section — อยู่ใน FROM เพื่อให้ WHERE / query นับจำนวนใช้กรองได้
   const from = `
        FROM section s
@@ -267,73 +244,6 @@ async function getCourses(cognitoSub, termId, all, page, search, staff) {
       ${where}
       ORDER BY t.year DESC, t.semester DESC, co.code, s.section_no, s.id`,
     [cognitoSub, termId, all, search, staff],
-    page,
-    `SELECT count(*) AS total ${from} ${where}`,
-  );
-  return respond(200, { ...pageInfo(rows, total, page), courses: rows });
-}
-
-// ---------------------------------------------------------------------
-// GET /api/courses (ไม่กรอง staff) : ตัดหน้าก่อน แล้วรวมผู้สอนเฉพาะ section ในหน้านั้น
-//   $1 = ผู้ใช้  $2 = เทอม  $3 = all  $4 = คำค้น  $5 = limit  $6 = offset
-// ---------------------------------------------------------------------
-async function getCoursesPagedFirst(cognitoSub, termId, all, page, search) {
-  const from = `
-       FROM section s
-       JOIN course         co ON co.id = s.course_id
-       JOIN academic_term  t  ON t.id  = s.term_id
-       LEFT JOIN section_staff  ss ON ss.section_id = s.id AND ss.user_id = $1`;
-  const where = `
-      WHERE ($2::int IS NULL OR s.term_id = $2)
-        AND ($3 OR ss.user_id IS NOT NULL)
-        AND ($4 = '' OR co.code    ILIKE '%' || $4 || '%'
-                     OR co.name_th ILIKE '%' || $4 || '%'
-                     OR co.name_en ILIKE '%' || $4 || '%')`;
-  const { rows, total } = await queryPageInner(
-    `SELECT p.section_id,
-            p.course_code,
-            p.course_name_th,
-            p.course_name_en,
-            p.section_no,
-            p.term_id,
-            p.term_label,
-            p.role,
-            p.hour,
-            p.max_hour,
-            p.remaining_hour,
-            agg.staff_count,
-            agg.section_max_hour,
-            agg.section_used_hour,
-            p.total_count
-       FROM (
-            SELECT s.id                          AS section_id,
-                   co.code                       AS course_code,
-                   co.name_th                    AS course_name_th,
-                   co.name_en                    AS course_name_en,
-                   s.section_no,
-                   s.term_id,
-                   t.semester || '/' || t.year   AS term_label,
-                   ss.role,
-                   COALESCE(ss.hour, 0)::float                          AS hour,
-                   COALESCE(ss.max_hour, 0)::float                      AS max_hour,
-                   (COALESCE(ss.max_hour, 0) - COALESCE(ss.hour, 0))::float AS remaining_hour,
-                   t.year,
-                   t.semester,
-                   count(*) OVER () AS total_count      -- นับทั้งหมดก่อนตัดหน้า
-            ${from}
-            ${where}
-             ORDER BY t.year DESC, t.semester DESC, co.code, s.section_no, s.id
-             LIMIT $5 OFFSET $6
-       ) p
-       LEFT JOIN LATERAL (
-            SELECT count(*)::int                         AS staff_count,
-                   COALESCE(sum(a.max_hour), 0)::float   AS section_max_hour,
-                   COALESCE(sum(a.hour), 0)::float       AS section_used_hour
-              FROM section_staff a
-             WHERE a.section_id = p.section_id
-       ) agg ON true
-      ORDER BY p.year DESC, p.semester DESC, p.course_code, p.section_no, p.section_id`,
-    [cognitoSub, termId, all, search],
     page,
     `SELECT count(*) AS total ${from} ${where}`,
   );

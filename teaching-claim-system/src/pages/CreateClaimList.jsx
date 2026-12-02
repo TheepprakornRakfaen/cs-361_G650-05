@@ -298,12 +298,12 @@ export default function CreateClaimList({
               {group.semesters.map(({ semester, rounds: list }) => (
                 <div key={semester}>
                   <p
-                    className="text-base font-bold mb-3 flex items-center gap-2"
+                    className="text-sm font-bold mb-3 flex items-center gap-2"
                     style={{ color: C.tealDark }}
                   >
                     ภาคการศึกษา {semester}/{group.year}
                     <span
-                      className="text-sm font-semibold px-2 py-0.5 rounded-full"
+                      className="text-xs font-semibold px-2 py-0.5 rounded-full"
                       style={{ background: C.tealSoft }}
                     >
                       {list.length} รอบ
@@ -344,7 +344,7 @@ export default function CreateClaimList({
                           <div className="flex items-start justify-between gap-4">
                             <div className="min-w-0">
                               <p
-                                className="font-extrabold text-base"
+                                className="font-extrabold text-[0.9375rem]"
                                 style={{ color: C.ink }}
                               >
                                 {round.label}
@@ -352,7 +352,7 @@ export default function CreateClaimList({
 
                               {round.termLabel && (
                                 <p
-                                  className="text-sm mt-1 font-semibold"
+                                  className="text-xs mt-1 font-semibold"
                                   style={{ color: C.tealDark }}
                                 >
                                   ภาคการศึกษา {round.termLabel}
@@ -361,7 +361,7 @@ export default function CreateClaimList({
 
                               {round.period && (
                                 <p
-                                  className="text-sm mt-1"
+                                  className="text-xs mt-1"
                                   style={{ color: C.sub }}
                                 >
                                   {round.period}
@@ -370,7 +370,7 @@ export default function CreateClaimList({
 
                               {round.deadline && (
                                 <p
-                                  className="text-sm mt-0.5 truncate"
+                                  className="text-xs mt-0.5 truncate"
                                   style={{ color: C.sub }}
                                 >
                                   ส่งหลักฐานภายใน {round.deadline}
@@ -379,7 +379,7 @@ export default function CreateClaimList({
 
                               {course && (
                                 <p
-                                  className="text-sm mt-1 font-semibold"
+                                  className="text-xs mt-1 font-semibold"
                                   style={{ color: C.tealDark }}
                                 >
                                   {course.code} — {course.name}
@@ -388,7 +388,7 @@ export default function CreateClaimList({
                             </div>
 
                             <span
-                              className="text-sm font-semibold px-3 py-1 rounded-full whitespace-nowrap shrink-0"
+                              className="text-xs font-semibold px-3 py-1 rounded-full whitespace-nowrap shrink-0"
                               style={
                                 open
                                   ? { background: C.greenSoft, color: C.green }
@@ -401,7 +401,7 @@ export default function CreateClaimList({
 
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
                             <span
-                              className="flex items-center gap-1.5 text-sm"
+                              className="flex items-center gap-1.5 text-xs"
                               style={{ color: C.sub }}
                             >
                               <Clock size={13} />
@@ -413,7 +413,7 @@ export default function CreateClaimList({
                                 <button
                                   type="button"
                                   onClick={() => goDetail?.(submitted.id)}
-                                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-opacity hover:opacity-80"
+                                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-80"
                                   style={{ background: C.greenSoft, color: C.green }}
                                   title="ดูคำขอล่าสุดที่ยื่นในรอบนี้"
                                 >
@@ -433,7 +433,7 @@ export default function CreateClaimList({
                                       : undefined
                                 }
                                 onClick={() => open && !full && goCreateForRound?.(round)}
-                                className="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap text-white disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+                                className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap text-white disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
                                 style={{
                                   background: open
                                     ? `linear-gradient(90deg, ${C.teal}, ${C.tealDark})`

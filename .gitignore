@@ -1,2 +1,0 @@
-# build output ของ infra/deploy_script/build.sh (เก็บเป็น cache ระหว่างรอบ ห้าม commit)
-/build/

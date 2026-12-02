@@ -33,13 +33,11 @@ infra/
 └── deploy_script/
     ├── build.sh            # เตรียมโค้ด Lambda ลง build/
     ├── deploy.sh           # สร้างทั้งระบบ
-    ├── update.sh           # อัปเดตเฉพาะ backend ที่แก้ในเครื่อง (หลัง deploy แล้ว)
     ├── destroy.sh          # ลบทั้งระบบ
     └── migrate/index.mjs   # Lambda ชั่วคราวสำหรับรัน SQL migration
 ```
 
-`build/` ถูกสร้างตอนรันสคริปต์ **ห้าม commit** (อยู่ใน `.gitignore` แล้ว)
-และถูกเก็บไว้เป็น cache ระหว่างรอบ ลบแล้ว build ใหม่ทั้งหมดได้ด้วย `bash infra/deploy_script/build.sh --clean`
+`build/` ถูกสร้างตอนรันสคริปต์ **ห้าม commit** (ควรอยู่ใน `.gitignore`)
 
 ## 3. สิ่งที่ต้องมีก่อนเริ่ม
 
@@ -79,7 +77,7 @@ bash infra/deploy_script/deploy.sh
 | ขั้น | สิ่งที่ทำ |
 |---|---|
 | 0 | ตรวจ credentials และหา ARN ของ `LabRole` |
-| 1 | `build.sh` สร้าง `build/` และติดตั้ง `node_modules` ให้ Lambda แต่ละตัว (build เฉพาะตัวที่โค้ดเปลี่ยน ครั้งแรก build ทุกตัว) |
+| 1 | `build.sh` สร้าง `build/` และติดตั้ง `node_modules` ให้ Lambda แต่ละตัว |
 | 2 | สร้าง S3 bucket พัก zip (`<prefix>-artifacts-<account>-<region>`) ถ้ายังไม่มี |
 | 3 | deploy `network.yaml` |
 | 4 | `package` อัปโหลดโค้ด Lambda ขึ้น S3 แล้ว deploy `backend.yaml` |
@@ -119,49 +117,13 @@ VITE_COGNITO_CLIENT_ID=...
 
 ## 6. การปรับปรุงระบบหลัง deploy แล้ว
 
-### 6.1 แก้แค่ backend: ใช้ `update.sh` (แนะนำ)
-
-ใช้เมื่อแก้โค้ดใน `backend/lambda/functions/*`, แก้ `backend.yaml` หรือเพิ่มไฟล์ SQL ใน `docs/database/migrations/`
-ไม่ต้อง export `DB_PASSWORD` (พารามิเตอร์ทุกตัวของ backend stack ใช้ค่าเดิม)
-
-```bash
-# ดูก่อนว่าจะเปลี่ยนอะไร (ไม่ deploy จริง)
-DRY_RUN=1 bash infra/deploy_script/update.sh
-
-# อัปเดตจริง
-bash infra/deploy_script/update.sh
-```
-
-| ขั้น | สิ่งที่ทำ |
-|---|---|
-| 0 | ตรวจ credentials และสถานะของ stack (ต้องเคยรัน `deploy.sh` แล้ว) |
-| 1 | `build.sh` build ใหม่เฉพาะ Lambda ที่โค้ดเปลี่ยน |
-| 2 | `package` อัปโหลดเฉพาะ zip ที่เปลี่ยน (zip ที่ไม่เปลี่ยนได้ S3 key เดิม) |
-| 3 | deploy `backend.yaml` CloudFormation อัปเดตเฉพาะ Lambda/resource ที่เปลี่ยน |
-| 4 | รัน migration เฉพาะเมื่อไฟล์ SQL หรือ runner เปลี่ยนจากที่รันสำเร็จครั้งล่าสุด |
-| 5 | แสดงรายชื่อ Lambda ที่ถูกอัปเดตในรอบนี้ |
-
-ตัวเลือก: `DRY_RUN=1` ดูรายการที่จะเปลี่ยน, `CLEAN=1` build ใหม่ทุกตัว, `SKIP_MIGRATE=1` ไม่รัน migration
-ถ้า deploy ด้วยชื่อ stack หรือ `PREFIX` ที่ไม่ใช่ค่าตั้งต้น ต้องตั้งค่าเดียวกันก่อนรัน
-
-### 6.2 แก้ network หรือเปลี่ยนพารามิเตอร์: ใช้ `deploy.sh`
-
 แก้ไฟล์ แล้ว **รัน `deploy.sh` ซ้ำ** (ไม่ต้องลบของเดิม) CloudFormation เทียบกับของที่มีอยู่ และอัปเดตเฉพาะส่วนที่เปลี่ยน
 
 | เปลี่ยนอะไร | ผล |
 |---|---|
-| โค้ดใน `backend/lambda/functions/*` | build ใหม่เฉพาะตัวที่เปลี่ยน แล้วอัปเดตเฉพาะ Lambda ตัวนั้น |
+| โค้ดใน `backend/lambda/functions/*` | build ใหม่ zip ใหม่ แล้วอัปเดต Lambda ตัวที่เปลี่ยน |
 | ค่าใน `network.yaml` / `backend.yaml` (เช่น timeout, CORS) | อัปเดตเฉพาะ resource ที่เกี่ยวข้อง |
-| ไฟล์ SQL ใหม่ใน `docs/database/migrations/` (เช่น 007) | Lambda migrate รันเฉพาะไฟล์ที่ยังไม่เคยรัน (จดไว้ในตาราง `schema_migrations`) |
-
-### 6.3 cache ของ build ทำงานอย่างไร
-
-`build.sh` คำนวณ hash ของไฟล์ในโฟลเดอร์ Lambda แต่ละตัว (ไม่รวม `node_modules` และ `*.md`) แล้วเทียบกับรอบก่อนที่เก็บไว้ใน `build/.hash/`
-ถ้าตรงกันจะไม่แตะ `build/<ชื่อ>` เลย zip ตอน `package` จึงเหมือนเดิมทุกไบต์ และ CloudFormation ไม่อัปเดต Lambda ตัวนั้น
-
-- แก้ `build.sh` เมื่อไร ทุกตัวจะถูก build ใหม่ (กันกรณีวิธี build เปลี่ยน)
-- เครื่องใหม่หรือ clone ใหม่ยังไม่มี cache รอบแรกจะ build และอัปเดตทุกตัว
-- ถ้าสงสัยว่า cache ผิด ให้ใช้ `CLEAN=1`
+| ไฟล์ SQL ใหม่ใน `docs/database/migrations/` (เช่น 005) | Lambda migrate รันเฉพาะไฟล์ที่ยังไม่เคยรัน (จดไว้ในตาราง `schema_migrations`) |
 
 ดูผลได้ที่ Console > CloudFormation > เลือก stack > แท็บ **Events**
 

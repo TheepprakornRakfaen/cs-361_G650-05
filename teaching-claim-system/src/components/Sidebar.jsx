@@ -8,7 +8,7 @@ import {
   LogOut,
   LogIn,
   Lock,
-  FileSignature,
+  GraduationCap,
   ClipboardCheck,
   History,
   Gauge,
@@ -93,7 +93,10 @@ export default function Sidebar({
               className="w-12 h-12 rounded-full flex items-center justify-center shrink-0"
               style={{ background: C.roseSoft }}
             >
-              <FileSignature size={22} style={{ color: C.rose }} />
+              <GraduationCap
+                size={22}
+                style={{ color: C.rose }}
+              />
             </div>
 
             <div

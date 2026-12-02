@@ -1,11 +1,10 @@
 import React from "react";
 import {
-  FileSignature,
+  GraduationCap,
   Mail,
   ArrowUp,
 } from "lucide-react";
 import { C } from "../theme";
-import { scrollToTop } from "../utils/scroll";
 
 const LINK_GROUPS = [
   {
@@ -89,9 +88,9 @@ export default function Footer({ onContactClick }) {
               <div className="flex items-center gap-3 mb-2.5">
                 <div
                   className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  style={{ background: C.roseSoft }}
+                  style={{ background: `linear-gradient(135deg, ${C.teal}, ${C.tealDark})` }}
                 >
-                  <FileSignature size={20} style={{ color: C.rose }} />
+                  <GraduationCap size={20} className="text-white" />
                 </div>
 
                 <div className="leading-tight">
@@ -159,7 +158,12 @@ export default function Footer({ onContactClick }) {
             </p>
 
             <button
-              onClick={scrollToTop}
+              onClick={() =>
+                window.scrollTo({
+                  top: 0,
+                  behavior: "smooth",
+                })
+              }
               className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full transition-transform duration-150 hover:-translate-y-0.5"
               style={{
                 background: "rgba(255,255,255,0.08)",
