@@ -230,6 +230,14 @@ export function createClaim(payload) {
   });
 }
 
+export function getInstructorPrefill(periodId) {
+  const query = new URLSearchParams({
+    scope: "instructor-prefill",
+    period_id: String(periodId),
+  });
+  return apiRequest(`/api/claims?${query}`, { method: "GET" });
+}
+
 export function deleteClaim(claimId) {
   return apiRequest("/api/claims", {
     method: "DELETE",
@@ -366,6 +374,28 @@ export function deleteSection(sectionId) {
 export function getSectionStaff(sectionId) {
   const query = sectionId ? `?section_id=${encodeURIComponent(sectionId)}` : "";
   return apiRequest(`/api/admin/section-staff${query}`, { method: "GET" });
+}
+
+export function getInstructorSchedule(sectionId, userId) {
+  const query = new URLSearchParams({
+    section_id: String(sectionId),
+    user_id: String(userId),
+  });
+  return apiRequest(`/api/admin/instructor-schedule?${query}`, { method: "GET" });
+}
+
+export function saveInstructorSchedule(payload) {
+  return apiRequest("/api/admin/instructor-schedule", {
+    method: "PUT",
+    body: payload,
+  });
+}
+
+export function deleteInstructorSchedule(id) {
+  return apiRequest("/api/admin/instructor-schedule", {
+    method: "DELETE",
+    body: { id },
+  });
 }
 
 // { section_id, user_id, role: INSTRUCTOR|TA, max_hour } — เพิ่มหรือแก้ (upsert)

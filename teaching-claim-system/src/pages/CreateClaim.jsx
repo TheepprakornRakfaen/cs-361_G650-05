@@ -33,7 +33,11 @@ import {
 } from "../utils/time";
 import { HOURLY_RATE } from "../data/rates";
 import { downloadSignFormPdf, printSignForm } from "../utils/signForm";
-import { getClaimEvidence, getCompensationTypes } from "../services/api";
+import {
+  getClaimEvidence,
+  getCompensationTypes,
+  getInstructorPrefill,
+} from "../services/api";
 import { getCompType } from "../services/claimMapper";
 import { STATUS } from "../data/workflow";
 
@@ -324,6 +328,72 @@ export default function CreateClaim({
       fileName: "",
     };
   });
+
+  const isInstructor = Boolean(
+    user?.roleKey === "TEACHER" || user?.roles?.includes("TEACHER"),
+  );
+  const [instructorPrefills, setInstructorPrefills] = useState([]);
+  const [prefillPeriodId, setPrefillPeriodId] = useState("");
+  const [prefillLoading, setPrefillLoading] = useState(false);
+  const [prefillError, setPrefillError] = useState("");
+
+  useEffect(() => {
+    if (!isInstructor || !form.periodId) {
+      setInstructorPrefills([]);
+      setPrefillPeriodId("");
+      setPrefillError("");
+      setPrefillLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setPrefillLoading(true);
+    setPrefillError("");
+    getInstructorPrefill(form.periodId)
+      .then((data) => {
+        if (active) {
+          setInstructorPrefills(
+            Array.isArray(data?.prefills) ? data.prefills : [],
+          );
+          setPrefillPeriodId(String(form.periodId));
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setInstructorPrefills([]);
+          setPrefillPeriodId("");
+          setPrefillError(error.message);
+        }
+      })
+      .finally(() => {
+        if (active) setPrefillLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isInstructor, form.periodId]);
+
+  const activeInstructorPrefill =
+    isInstructor && String(prefillPeriodId) === String(form.periodId)
+    ? instructorPrefills
+        .filter(
+          (entry) => String(entry.section_id) === String(form.sectionId),
+        )
+        .sort((a, b) => a.teach_date.localeCompare(b.teach_date))
+    : [];
+
+  useEffect(() => {
+    if (!activeInstructorPrefill.length) return;
+    setForm((current) => ({
+      ...current,
+      sessions: activeInstructorPrefill.map((entry) => ({
+        id: `prefill-${entry.teach_date}`,
+        date: entry.teach_date,
+        ...hoursToParts(entry.hour),
+      })),
+    }));
+  }, [form.sectionId, activeInstructorPrefill.map((entry) => `${entry.teach_date}:${entry.hour}`).join("|")]);
 
   const [errors, setErrors] = useState({});
 
@@ -980,6 +1050,7 @@ export default function CreateClaim({
                       courseCode: "",
                       courseName: "",
                       rate: 0,
+                      sessions: [emptySession()],
                     }));
 
                     onTermChange?.(termId);
@@ -1021,6 +1092,7 @@ export default function CreateClaim({
                         ? selectedPeriod.label ||
                           `${selectedPeriod.month}/${selectedPeriod.year || ""}`
                         : "",
+                      sessions: [emptySession()],
                     }));
 
                     onPeriodChange?.(periodId);
@@ -1116,6 +1188,7 @@ export default function CreateClaim({
                               selected?.rate ||
                                 0
                             ),
+                          sessions: [emptySession()],
                         })
                       );
                     }}
@@ -1231,6 +1304,32 @@ export default function CreateClaim({
           {/* STEP 2 */}
           {step === 2 && (
             <div className="space-y-5">
+              {isInstructor && prefillLoading && (
+                <p className="text-sm rounded-xl px-4 py-3 bg-slate-50 text-slate-600">
+                  กำลังโหลดวันและชั่วโมงสอนที่เตรียมไว้...
+                </p>
+              )}
+              {isInstructor && prefillError && (
+                <p className="text-sm rounded-xl px-4 py-3 bg-rose-50 text-rose-700" role="alert">
+                  โหลดข้อมูลตารางสอนไม่สำเร็จ: {prefillError}
+                </p>
+              )}
+              {activeInstructorPrefill.length > 0 && (
+                <p className="text-sm rounded-xl px-4 py-3 bg-teal-50 text-teal-800">
+                  วันและชั่วโมงนี้ผู้ดูแลระบบเตรียมไว้ให้แล้ว กรุณาตรวจสอบก่อนยื่น
+                  หากข้อมูลไม่ถูกต้อง โปรดติดต่อผู้ดูแลระบบ
+                </p>
+              )}
+              {isInstructor &&
+                form.sectionId &&
+                !prefillLoading &&
+                !prefillError &&
+                activeInstructorPrefill.length === 0 && (
+                  <p className="text-sm rounded-xl px-4 py-3 bg-amber-50 text-amber-800">
+                    ยังไม่มีข้อมูลวันสอนที่เตรียมไว้สำหรับวิชานี้ สามารถกรอกข้อมูลตามขั้นตอนเดิมได้
+                  </p>
+                )}
+
               {/* วันและเวลาที่สอน — เพิ่มได้หลายวันในคำขอเดียว */}
               <div>
                 <div
@@ -1265,6 +1364,17 @@ export default function CreateClaim({
                             {index + 1}
                           </span>
 
+                          {activeInstructorPrefill.length > 0 ? (
+                            <div className="flex flex-1 flex-wrap items-center justify-between gap-2 min-w-[10rem]">
+                              <span className="font-semibold text-slate-800">
+                                {formatThaiDate(session.date)}
+                              </span>
+                              <span className="text-sm font-bold text-teal-800">
+                                {formatDuration(sessionMinutes(session))}
+                              </span>
+                            </div>
+                          ) : (
+                            <>
                           <input
                             type="date"
                             aria-label={`วันที่สอน วันที่ ${index + 1}`}
@@ -1316,6 +1426,8 @@ export default function CreateClaim({
                               <Trash2 size={16} style={{ color: C.rose }} />
                             </button>
                           )}
+                            </>
+                          )}
                         </div>
 
                         {rowError && (
@@ -1334,16 +1446,18 @@ export default function CreateClaim({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
-                  <button
-                    type="button"
-                    onClick={addSession}
-                    disabled={form.sessions.length >= MAX_SESSIONS}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold border disabled:opacity-50 hover:bg-[#E8F0FA] transition-colors"
-                    style={{ borderColor: C.teal, color: C.tealDark }}
-                  >
-                    <Plus size={15} />
-                    เพิ่มวันสอน
-                  </button>
+                  {activeInstructorPrefill.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={addSession}
+                      disabled={form.sessions.length >= MAX_SESSIONS}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold border disabled:opacity-50 hover:bg-[#E8F0FA] transition-colors"
+                      style={{ borderColor: C.teal, color: C.tealDark }}
+                    >
+                      <Plus size={15} />
+                      เพิ่มวันสอน
+                    </button>
+                  )}
 
                   <span className="text-sm" style={{ color: C.sub }}>
                     รวม {filledSessions.length} วัน ·{" "}
@@ -1804,8 +1918,12 @@ export default function CreateClaim({
                 // 0 = แบบร่าง
                 onClick={() => onSaveDraft?.({ ...buildPayload(), status: 0 }, buildUploadEntries())}
                 // ไม่มีวิชาที่ได้รับมอบหมาย = บันทึกร่างไม่ได้เช่นกัน
-                disabled={normalizedCourses.length === 0 || submitting}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold border disabled:opacity-40 disabled:cursor-not-allowed"
+                disabled={
+                  normalizedCourses.length === 0 ||
+                  submitting ||
+                  (isInstructor && (prefillLoading || Boolean(prefillError)))
+                }
+                className="flex items-center gap-2 px-4 sm:px-6 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold border disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   borderColor: C.border,
                   color: C.tealDark,
@@ -1832,8 +1950,11 @@ export default function CreateClaim({
                   <button
                     type="button"
                     onClick={() => setStep(1)}
-                    disabled={submitting}
-                    className="flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold border disabled:opacity-40"
+                    disabled={
+                      submitting ||
+                      (isInstructor && (prefillLoading || Boolean(prefillError)))
+                    }
+                    className="flex items-center gap-2 px-4 sm:px-6 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold border disabled:opacity-40"
                     style={{
                       borderColor: C.border,
                       color: C.ink,
@@ -1861,7 +1982,9 @@ export default function CreateClaim({
                       ? "กำลังยื่นคำขอ..."
                       : isEditing
                         ? "ยื่นคำขออีกครั้ง"
-                        : "ยื่นคำขอ"}
+                        : activeInstructorPrefill.length > 0
+                          ? "ยืนยันข้อมูลและยื่นคำขอ"
+                          : "ยื่นคำขอ"}
                   </button>
                 </div>
               )}

@@ -87,6 +87,9 @@ import {
   getSectionStaff,
   saveSectionStaff,
   removeSectionStaff,
+  getInstructorSchedule,
+  saveInstructorSchedule,
+  deleteInstructorSchedule,
 } from "../services/api";
 
 const baht = (n) => `฿${Number(n || 0).toLocaleString("th-TH")}`;
@@ -399,6 +402,15 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
   const [staffForm, setStaffForm] = useState(emptyStaffForm);
   const [staffEditing, setStaffEditing] = useState(false);
   const [staffSaving, setStaffSaving] = useState(false);
+  const [scheduleStaff, setScheduleStaff] = useState(null);
+  const [scheduleRows, setScheduleRows] = useState([]);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [scheduleError, setScheduleError] = useState("");
+  const [scheduleForm, setScheduleForm] = useState({
+    teach_date: "",
+    hour: "",
+  });
 
   const loadSectionStaff = (sectionId) => {
     if (!sectionId) {
@@ -494,6 +506,71 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
           reloadDbCourses();
         } catch (error) {
           setMasterMsg({ type: "error", text: error.message });
+        }
+      },
+    });
+  };
+
+  const openInstructorSchedule = async (member) => {
+    setScheduleStaff(member);
+    setScheduleRows([]);
+    setScheduleError("");
+    setScheduleForm({ teach_date: "", hour: "" });
+    setScheduleLoading(true);
+    try {
+      const data = await getInstructorSchedule(
+        member.section_id,
+        member.user_id,
+      );
+      setScheduleRows(Array.isArray(data?.schedule) ? data.schedule : []);
+    } catch (error) {
+      setScheduleError(error.message);
+    } finally {
+      setScheduleLoading(false);
+    }
+  };
+
+  const handleSaveInstructorSchedule = async (event) => {
+    event.preventDefault();
+    if (!scheduleStaff || scheduleSaving) return;
+
+    setScheduleSaving(true);
+    setScheduleError("");
+    try {
+      const data = await saveInstructorSchedule({
+        section_id: scheduleStaff.section_id,
+        user_id: scheduleStaff.user_id,
+        teach_date: scheduleForm.teach_date,
+        hour: Number(scheduleForm.hour),
+      });
+      const saved = data?.schedule;
+      if (!saved) throw new Error("บันทึกแล้วแต่ไม่ได้รับข้อมูลวันสอนกลับมา");
+      setScheduleRows((current) =>
+        [...current.filter((row) => row.id !== saved.id), saved].sort((a, b) =>
+          a.teach_date.localeCompare(b.teach_date),
+        ),
+      );
+      setScheduleForm({ teach_date: "", hour: "" });
+    } catch (error) {
+      setScheduleError(error.message);
+    } finally {
+      setScheduleSaving(false);
+    }
+  };
+
+  const handleDeleteInstructorSchedule = (row) => {
+    askConfirm({
+      title: "ลบวันสอนที่เตรียมไว้",
+      message: `ยืนยันลบวันที่ ${row.teach_date} ของ ${scheduleStaff?.name || "อาจารย์"} หรือไม่?`,
+      confirmText: "ยืนยันลบ",
+      onConfirm: async () => {
+        try {
+          await deleteInstructorSchedule(row.id);
+          setScheduleRows((current) =>
+            current.filter((entry) => entry.id !== row.id),
+          );
+        } catch (error) {
+          setScheduleError(error.message);
         }
       },
     });
@@ -1654,6 +1731,8 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                         value={String(staffTerm)}
                         onChange={(e) => {
                           setStaffTermId(e.target.value);
+                          setScheduleStaff(null);
+                          setScheduleRows([]);
                           setStaffSectionId("");
                         }}
                         className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
@@ -1670,7 +1749,11 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                     <Field label="เลือก section" required>
                       <Select
                         value={staffSectionId}
-                        onChange={(e) => setStaffSectionId(e.target.value)}
+                        onChange={(e) => {
+                          setScheduleStaff(null);
+                          setScheduleRows([]);
+                          setStaffSectionId(e.target.value);
+                        }}
                         className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
                         style={{ borderColor: C.border }}
                       >
@@ -1738,6 +1821,19 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                                 </td>
                                 <td className="px-5 py-3.5 text-right">
                                   <div className="flex items-center justify-end gap-1">
+                                    {s.role === "INSTRUCTOR" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openInstructorSchedule({
+                                          ...s,
+                                          section_id: Number(staffSectionId),
+                                        })}
+                                        className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-teal-50 text-teal-700"
+                                        title="กำหนดวันและชั่วโมงสอนล่วงหน้า"
+                                      >
+                                        <Calendar size={15} />
+                                      </button>
+                                    )}
                                     <button
                                       onClick={() => {
                                         setStaffEditing(true);
@@ -1763,6 +1859,114 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                           )}
                         </tbody>
                       </table>
+                    </div>
+                  </SectionCard>
+                )}
+
+                {scheduleStaff && (
+                  <SectionCard hoverable={false} className="p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h4 className="font-bold text-base text-slate-900">
+                          วันสอนที่เตรียมไว้ให้อาจารย์
+                        </h4>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {found?.course_code} {found?.course_name_th} · กลุ่ม {found?.section_no} ·{" "}
+                          {scheduleStaff.name}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          ระบบจะแสดงวันและชั่วโมงเหล่านี้ให้อาจารย์ตรวจและยืนยัน ส่วน TA ใช้ขั้นตอนเดิม
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScheduleStaff(null);
+                          setScheduleRows([]);
+                          setScheduleError("");
+                        }}
+                        className="text-sm font-semibold text-slate-500 hover:text-slate-800"
+                      >
+                        ปิด
+                      </button>
+                    </div>
+
+                    {scheduleError && (
+                      <p className="text-sm text-rose-700 bg-rose-50 rounded-xl px-4 py-3" role="alert">
+                        {scheduleError}
+                      </p>
+                    )}
+
+                    <form
+                      onSubmit={handleSaveInstructorSchedule}
+                      className="grid grid-cols-1 sm:grid-cols-[1fr_12rem_auto] gap-3 items-end"
+                    >
+                      <Field label="วันที่สอน" required>
+                        <input
+                          type="date"
+                          required
+                          value={scheduleForm.teach_date}
+                          onChange={(event) =>
+                            setScheduleForm((current) => ({
+                              ...current,
+                              teach_date: event.target.value,
+                            }))
+                          }
+                          className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                          style={{ borderColor: C.border }}
+                        />
+                      </Field>
+                      <Field label="ชั่วโมงในวันนั้น" required>
+                        <input
+                          type="number"
+                          required
+                          min="0.25"
+                          max="12"
+                          step="0.25"
+                          value={scheduleForm.hour}
+                          onChange={(event) =>
+                            setScheduleForm((current) => ({
+                              ...current,
+                              hour: event.target.value,
+                            }))
+                          }
+                          className="w-full rounded-xl border px-3.5 py-2.5 outline-none figure"
+                          style={{ borderColor: C.border }}
+                        />
+                      </Field>
+                      <button
+                        type="submit"
+                        disabled={scheduleSaving || scheduleLoading}
+                        className="px-5 py-2.5 rounded-full font-bold text-white disabled:opacity-50"
+                        style={{ background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})` }}
+                      >
+                        {scheduleSaving ? "กำลังบันทึก..." : "เพิ่มวันสอน"}
+                      </button>
+                    </form>
+
+                    <div className="divide-y border-t" style={{ borderColor: C.border }}>
+                      {scheduleLoading ? (
+                        <p className="py-4 text-sm text-slate-400 text-center">กำลังโหลดวันสอน...</p>
+                      ) : scheduleRows.length === 0 ? (
+                        <p className="py-4 text-sm text-slate-400 text-center">ยังไม่มีวันสอนที่เตรียมไว้</p>
+                      ) : (
+                        scheduleRows.map((row) => (
+                          <div key={row.id} className="flex items-center justify-between gap-3 py-3">
+                            <span className="text-sm text-slate-700">
+                              {new Date(`${row.teach_date}T00:00:00`).toLocaleDateString("th-TH")} ·{" "}
+                              <strong>{row.hour} ชม.</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteInstructorSchedule(row)}
+                              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-rose-50 text-rose-600"
+                              title="ลบวันสอน"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        ))
+                      )}
                     </div>
                   </SectionCard>
                 )}
