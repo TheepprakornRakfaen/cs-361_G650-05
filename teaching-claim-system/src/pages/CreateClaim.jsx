@@ -241,6 +241,22 @@ export default function CreateClaim({
 
   const [step, setStep] = useState(1);
 
+  // อาจารย์ไม่ต้องแนบไฟล์ ข้ามขั้นที่ 3 (เอกสารลงนามและหลักฐาน) — ขั้นนี้มีเฉพาะ TA
+  const needsFiles = getCompType(user?.roleKey) === "TA";
+  const visibleSteps = STEP_TITLES
+    .map((title, index) => ({ title, num: index + 1 }))
+    .filter((item) => needsFiles || item.num !== 3);
+
+  // เปลี่ยนขั้นตอนแล้วเลื่อนกลับขึ้นไปบนสุด (ไม่ค้างอยู่ตรงปุ่มด้านล่าง)
+  const firstStepRender = useRef(true);
+  useEffect(() => {
+    if (firstStepRender.current) {
+      firstStepRender.current = false;
+      return;
+    }
+    document.querySelector("main")?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [step]);
+
   const initialTerm =
     terms.find(
       (term) =>
@@ -661,6 +677,10 @@ export default function CreateClaim({
 
   // ต้องมีเอกสารลงนามอย่างน้อย 1 ไฟล์ (ในระบบแล้ว หรือเลือกใหม่) ก่อนยื่น
   function validateStep3() {
+    if (!needsFiles) {
+      return true;
+    }
+
     const nextErrors = {};
 
     if (signedFiles.length + existingSignedCount === 0) {
@@ -682,9 +702,15 @@ export default function CreateClaim({
       return;
     }
 
-    // ไปขั้นตรวจสอบได้แม้ยังไม่แนบ (บันทึกร่างได้) แต่จะยื่นจริงไม่ได้จนกว่าจะแนบเอกสารลงนาม
+    if (step === 3 && !validateStep3()) {
+      // เลื่อนหน้าจอไปที่ช่องที่มีข้อผิดพลาด
+      setTimeout(() => {
+        document.getElementById("signed-upload-zone")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 50);
+      return;
+    }
 
-    setStep((current) => Math.min(4, current + 1));
+    setStep((current) => (current === 2 && !needsFiles ? 4 : Math.min(4, current + 1)));
   }
 
   function back() {
@@ -693,7 +719,7 @@ export default function CreateClaim({
       return;
     }
 
-    setStep((current) => current - 1);
+    setStep((current) => (current === 4 && !needsFiles ? 2 : current - 1));
   }
 
   function syncFileName(files) {
@@ -856,41 +882,41 @@ export default function CreateClaim({
     <div className="w-full max-w-none">
       {/* Steps */}
       <div className="flex items-center justify-between gap-3 mb-8 w-full">
-        {STEP_TITLES.map((title, index) => (
+        {visibleSteps.map(({ title, num }, index) => (
           <React.Fragment key={title}>
             <div className="flex items-center gap-2">
               <div
                 className="w-10 h-10 rounded-full flex items-center justify-center text-base font-bold shrink-0"
                 style={{
                   background:
-                    step === index + 1
+                    step === num
                       ? C.teal
-                      : step > index + 1
+                      : step > num
                         ? C.tealSoft
                         : "#EEF2F5",
 
                   color:
-                    step === index + 1
+                    step === num
                       ? "#fff"
-                      : step > index + 1
+                      : step > num
                         ? C.tealDark
                         : C.sub,
                 }}
               >
-                {step > index + 1 ? <CheckCircle2 size={14} /> : index + 1}
+                {step > num ? <CheckCircle2 size={14} /> : index + 1}
               </div>
 
               <span
-                className="text-sm font-semibold whitespace-nowrap hidden sm:inline"
+                className={`text-sm font-semibold whitespace-nowrap hidden ${step === num ? "sm:inline" : "xl:inline"}`}
                 style={{
-                  color: step >= index + 1 ? C.ink : C.sub,
+                  color: step >= num ? C.ink : C.sub,
                 }}
               >
                 {title}
               </span>
             </div>
 
-            {index < 3 && (
+            {index < visibleSteps.length - 1 && (
               <div
                 className="flex-1 h-[2px] min-w-6"
                 style={{
@@ -1486,6 +1512,7 @@ export default function CreateClaim({
                 </p>
 
                 <div
+                  id="signed-upload-zone"
                   className="rounded-2xl border-2 border-dashed flex flex-col items-center justify-center py-8 px-6 text-center"
                   style={{
                     borderColor: errors.signed ? C.rose : C.border,
@@ -1694,6 +1721,50 @@ export default function CreateClaim({
           {/* STEP 4 */}
           {step === 4 && (
             <div className="space-y-5">
+              {/* อาจารย์ไม่มีขั้นแนบไฟล์ ให้ดาวน์โหลดแบบขอเบิกได้จากหน้านี้ */}
+              {!needsFiles && (
+                <div
+                  className="rounded-2xl border p-5"
+                  style={{ borderColor: C.border, background: "#FAFDFE" }}
+                >
+                  <p
+                    className="flex items-center gap-2 text-sm font-bold mb-1"
+                    style={{ color: C.ink }}
+                  >
+                    <FileSignature size={16} style={{ color: C.tealDark }} />
+                    แบบขอเบิกค่าตอบแทนการสอน
+                  </p>
+
+                  <p className="text-xs leading-5 mb-4" style={{ color: C.sub }}>
+                    ดาวน์โหลดหรือเปิดฉบับที่กรอกข้อมูลจากคำขอนี้ไว้ให้แล้ว เพื่อพิมพ์เก็บไว้ (ไม่ต้องแนบกลับในระบบ)
+                  </p>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={downloadSignFormPdf}
+                      className="flex items-center gap-2 px-5 py-2 rounded-full text-sm font-semibold text-white whitespace-nowrap"
+                      style={{
+                        background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})`,
+                      }}
+                    >
+                      <Download size={15} />
+                      ดาวน์โหลดแบบฟอร์ม (PDF)
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => printSignForm(buildSignFormData())}
+                      className="flex items-center gap-2 px-5 py-2 rounded-full text-sm font-semibold border whitespace-nowrap"
+                      style={{ borderColor: C.teal, color: C.tealDark }}
+                    >
+                      <Printer size={15} />
+                      เปิดเพื่อพิมพ์ (กรอกข้อมูลให้แล้ว)
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <SummaryRow
                 label="รายวิชา"
                 value={`${form.courseCode || "-"} — ${form.courseName || "-"}`}
@@ -1744,6 +1815,8 @@ export default function CreateClaim({
                 value={form.notes || "—"}
               />
 
+{needsFiles && (
+            <>
               <SummaryRow
                 label="เอกสารลงนาม"
                 value={
@@ -1764,7 +1837,10 @@ export default function CreateClaim({
                 }
               />
 
-              {signedFiles.length + existingSignedCount === 0 && (
+                          </>
+              )}
+
+              {needsFiles && signedFiles.length + existingSignedCount === 0 && (
                 <div
                   className="flex items-start gap-2 text-xs rounded-xl px-4 py-3"
                   style={{
@@ -1784,12 +1860,12 @@ export default function CreateClaim({
           )}
 
           {/* Buttons */}
-          <div className="flex items-center justify-between mt-10">
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-10">
             <button
               type="button"
               onClick={back}
               disabled={submitting}
-              className="px-6 py-2.5 rounded-full text-sm font-semibold disabled:opacity-40"
+              className="px-4 sm:px-6 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold disabled:opacity-40"
               style={{
                 background: "#EEF2F5",
                 color: C.ink,
@@ -1798,14 +1874,14 @@ export default function CreateClaim({
               ย้อนกลับ
             </button>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 ml-auto">
               <button
                 type="button"
                 // 0 = แบบร่าง
                 onClick={() => onSaveDraft?.({ ...buildPayload(), status: 0 }, buildUploadEntries())}
                 // ไม่มีวิชาที่ได้รับมอบหมาย = บันทึกร่างไม่ได้เช่นกัน
                 disabled={normalizedCourses.length === 0 || submitting}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold border disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex items-center gap-2 px-4 sm:px-6 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold border disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   borderColor: C.border,
                   color: C.tealDark,
@@ -1819,7 +1895,7 @@ export default function CreateClaim({
                 <button
                   type="button"
                   onClick={next}
-                  className="px-7 py-2.5 rounded-full text-sm font-semibold text-white flex items-center gap-2"
+                  className="px-5 sm:px-7 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold text-white flex items-center gap-2"
                   style={{
                     background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})`,
                   }}
@@ -1828,12 +1904,12 @@ export default function CreateClaim({
                   <ArrowRight size={15} />
                 </button>
               ) : (
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 ml-auto">
                   <button
                     type="button"
                     onClick={() => setStep(1)}
                     disabled={submitting}
-                    className="flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold border disabled:opacity-40"
+                    className="flex items-center gap-2 px-4 sm:px-6 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold border disabled:opacity-40"
                     style={{
                       borderColor: C.border,
                       color: C.ink,
@@ -1847,7 +1923,7 @@ export default function CreateClaim({
                     type="button"
                     onClick={handleSubmit}
                     disabled={submitting}
-                    className="flex items-center gap-2 px-7 py-2.5 rounded-full text-sm font-semibold text-white disabled:opacity-60 disabled:cursor-wait"
+                    className="flex items-center gap-2 px-5 sm:px-7 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold text-white disabled:opacity-60 disabled:cursor-wait"
                     style={{
                       background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})`,
                     }}
