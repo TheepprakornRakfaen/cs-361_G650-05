@@ -104,20 +104,8 @@ async function writeAuditLog(
     comment = null,
   },
 ) {
-  let actorName = "ระบบ";
-  let actorRole = "SYSTEM";
-
-  if (actorSub) {
-    const {
-      rows: [actor],
-    } = await client.query(
-      `SELECT name FROM app_user WHERE cognito_sub = $1::uuid`,
-      [actorSub],
-    );
-
-    actorName = actor?.name || "";
-    actorRole = groups.join(",");
-  }
+  // ไม่มีผู้กระทำ = ระบบ, มีผู้กระทำ = ชื่อจาก app_user (อ่านใน INSERT เดียวกัน ไม่ต้อง SELECT แยก)
+  const actorRole = actorSub ? groups.join(",") : "SYSTEM";
 
   const statusLabel = (status) =>
     status === null || status === undefined
@@ -135,12 +123,18 @@ async function writeAuditLog(
       to_status,
       comment
     )
-    VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8)`,
+    VALUES (
+      $1::uuid, $2, $3::uuid,
+      CASE
+        WHEN $3::uuid IS NULL THEN 'ระบบ'
+        ELSE COALESCE((SELECT name FROM app_user WHERE cognito_sub = $3::uuid), '')
+      END,
+      $4, $5, $6, $7
+    )`,
     [
       claimId,
       action,
       actorSub || null,
-      actorName,
       actorRole,
       statusLabel(fromStatus),
       statusLabel(toStatus),
@@ -830,7 +824,17 @@ async function validateClaim(cognitoSub, body, excludeClaimId = null) {
             (ss.max_hour - ss.hour)::float AS remaining_hour,
             (SELECT bool_and(d BETWEEN t.start_date AND t.end_date)
                FROM unnest($3::date[]) AS d) AS date_in_term,
-            ct.id     AS type_id
+            ct.id     AS type_id,
+            -- วันสอนซ้ำกับคำร้องอื่นของตัวเอง (วิชาเดียวกัน) ที่ยังใช้งานอยู่: 1 รอตรวจ, 2 รออนุมัติ, 3 อนุมัติ
+            -- รวมไว้ใน query นี้เพื่อลดการเรียก DB 1 รอบ แต่ยังรายงานผลหลังเช็กสิทธิ์เหมือนเดิม
+            (SELECT array_agg(to_char(cd.teach_date, 'YYYY-MM-DD') ORDER BY cd.teach_date)
+               FROM claim_date cd
+               JOIN claim c ON c.id = cd.claim_id
+              WHERE c.claimant_id = $4::uuid
+                AND c.section_id  = $1
+                AND c.status IN (1, 2, 3)
+                AND ($7::uuid IS NULL OR c.id <> $7::uuid)
+                AND cd.teach_date = ANY($3::date[])) AS dup_dates
        FROM (SELECT 1) AS x
        LEFT JOIN section s         ON s.id = $1
        LEFT JOIN academic_term t   ON t.id = s.term_id
@@ -838,7 +842,15 @@ async function validateClaim(cognitoSub, body, excludeClaimId = null) {
        LEFT JOIN section_staff ss  ON ss.section_id = s.id AND ss.user_id = $4::uuid
        LEFT JOIN compensation_type ct
               ON ct.id = COALESCE($5::int, (SELECT id FROM compensation_type WHERE code = $6 LIMIT 1))`,
-    [sectionId, periodId, dates, cognitoSub, typeId, DEFAULT_TYPE_CODE],
+    [
+      sectionId,
+      periodId,
+      dates,
+      cognitoSub,
+      typeId,
+      DEFAULT_TYPE_CODE,
+      excludeClaimId,
+    ],
   );
 
   if (chk.type_id == null)
@@ -880,23 +892,12 @@ async function validateClaim(cognitoSub, body, excludeClaimId = null) {
     };
 
   // ไม่มี uq_claim_one_per_month แล้ว -> กันวันสอนซ้ำกับคำร้องอื่นของตัวเอง (วิชาเดียวกัน)
-  // นับเฉพาะที่ยังใช้งานอยู่: 1 รอตรวจ, 2 รออนุมัติ, 3 อนุมัติ
-  const { rows: dup } = await pool.query(
-    `SELECT to_char(cd.teach_date, 'YYYY-MM-DD') AS d
-       FROM claim_date cd
-       JOIN claim c ON c.id = cd.claim_id
-      WHERE c.claimant_id = $1::uuid
-        AND c.section_id  = $2
-        AND c.status IN (1, 2, 3)
-        AND ($3::uuid IS NULL OR c.id <> $3::uuid)
-        AND cd.teach_date = ANY($4::date[])
-      ORDER BY cd.teach_date`,
-    [cognitoSub, sectionId, excludeClaimId, dates],
-  );
+  // นับเฉพาะที่ยังใช้งานอยู่: 1 รอตรวจ, 2 รออนุมัติ, 3 อนุมัติ (คำนวณไว้แล้วใน dup_dates ของ query ด้านบน)
+  const dup = chk.dup_dates ?? [];
   if (dup.length > 0)
     return {
       error: respond(409, {
-        message: `วันสอนซ้ำกับคำร้องอื่นที่ยื่นไปแล้ว: ${dup.map((r) => r.d).join(", ")}`,
+        message: `วันสอนซ้ำกับคำร้องอื่นที่ยื่นไปแล้ว: ${dup.join(", ")}`,
       }),
     };
 
@@ -941,13 +942,21 @@ async function createClaim(cognitoSub, groups, rawBody) {
   try {
     await client.query("BEGIN");
 
+    // บันทึกคำร้องและวันสอนใน statement เดียว (data-modifying CTE) ลดการเรียก DB 1 รอบ
+    // ถ้าส่วนใดล้ม ทั้ง statement ล้มเหมือนเดิม และยังอยู่ใน transaction เดียวกัน
     const {
       rows: [created],
     } = await client.query(
-      `INSERT INTO claim (claimant_id, period_id, type_id, section_id, status, hour, note, submitted_at)
-       VALUES ($1::uuid, $2, $3, $4, $5::smallint, $6::numeric, $7,
-               CASE WHEN $5::smallint = 1 THEN now() END)
-       RETURNING id, status, submitted_at, created_at`,
+      `WITH new_claim AS (
+         INSERT INTO claim (claimant_id, period_id, type_id, section_id, status, hour, note, submitted_at)
+         VALUES ($1::uuid, $2, $3, $4, $5::smallint, $6::numeric, $7,
+                 CASE WHEN $5::smallint = 1 THEN now() END)
+         RETURNING id, status, submitted_at, created_at
+       ), new_dates AS (
+         INSERT INTO claim_date (claim_id, teach_date)
+         SELECT new_claim.id, t.d FROM new_claim, unnest($8::date[]) AS t(d)
+       )
+       SELECT id, status, submitted_at, created_at FROM new_claim`,
       [
         cognitoSub,
         data.periodId,
@@ -956,13 +965,8 @@ async function createClaim(cognitoSub, groups, rawBody) {
         status,
         data.hour,
         data.note,
+        data.dates,
       ],
-    );
-
-    await client.query(
-      `INSERT INTO claim_date (claim_id, teach_date)
-       SELECT $1, d FROM unnest($2::date[]) AS t(d)`,
-      [created.id, data.dates],
     );
 
     // ร่าง (0) ยังไม่จองชั่วโมง จองเมื่อยื่น (1)
