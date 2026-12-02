@@ -243,7 +243,7 @@ Resources:
         AllowOrigin: !Sub "'${CorsAllowedOrigin}'"      # ต้องมีเครื่องหมาย ' ครอบตามรูปแบบของ SAM
         AllowHeaders: "'Content-Type,Authorization'"
         AllowMethods: "'GET,POST,PUT,PATCH,DELETE,OPTIONS'"
-        MaxAge: 600
+        MaxAge: 7200                                     # วินาที: เบราว์เซอร์จำผล preflight ได้นานสุด 2 ชม. (Chrome จำกัดที่ 7200)
       # GatewayResponses: error ที่ "API Gateway ตอบเอง" (เช่น 401 จาก authorizer) ไม่ผ่าน Lambda
       #   จึงไม่มี header CORS ติดไป เบราว์เซอร์จะเห็นเป็น "CORS error" ทั้งที่จริงคือ token หมดอายุ (debug ยาก)
       #   บล็อกนี้เติม header ให้คำตอบเหล่านั้น frontend จะอ่านสถานะ 401 ได้จริง

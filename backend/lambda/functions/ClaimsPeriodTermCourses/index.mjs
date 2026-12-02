@@ -34,7 +34,15 @@ const pool = new pg.Pool({
   ssl: { rejectUnauthorized: false },
   max: 1,
   connectionTimeoutMillis: 3000,
+  // V6-03: ใช้ connection เดิมข้าม invocation ได้ ถ้าว่างไม่เกิน 4 นาที
+  //   ค่าเริ่มต้นของ pg คือ 10 วินาที ทำให้ request ที่ห่างกันเกิน 10 วิ ต้องเปิด connection (TLS) ใหม่ทุกครั้ง
+  //   ไม่ตั้งเป็น 0 (ไม่ปิดเลย) เพราะ connection ที่ว่างนานเกิน ~350 วิ ในเครือข่าย VPC อาจถูกตัดทิ้งเงียบๆ
+  idleTimeoutMillis: 240000,
 });
+
+// connection ที่ว่างอยู่ถูกตัดจากอีกฝั่ง (เช่น RDS รีสตาร์ต) -> pool จะส่ง event 'error'
+// ถ้าไม่มี handler นี้ Node จะ crash ทั้ง Lambda ส่วนถ้ามี pool จะทิ้ง connection นั้นแล้วเปิดใหม่เองใน request ถัดไป
+pool.on("error", (err) => console.error("pg pool idle client error:", err.message));
 
 const STAFF_FILTERS = ["none", "assigned", "used", "full"];
 

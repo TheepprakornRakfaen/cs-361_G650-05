@@ -5,6 +5,12 @@
 //     Body: { evidence_id, object_key, file_name, content_type, file_size, evidence_type }
 //     Response 201: { id, claim_id, file_name, content_type, file_size, evidence_type, created_at }
 //
+//     แบบหลายไฟล์ในครั้งเดียว (V6-03: ลดจำนวน request และ query)
+//     Body: { files: [{ evidence_id, object_key, file_name, content_type, file_size, evidence_type }, ...] }  (1-10 ไฟล์)
+//     Response 200: { results: [{ ok: true, evidence: {...} } | { ok: false, status, message }, ...] }
+//       เรียงตามลำดับที่ส่งมา แต่ละไฟล์สำเร็จหรือล้มเหลวแยกกัน (ไฟล์หนึ่งพลาดไม่ทำให้ไฟล์อื่นพลาด)
+//       อ่านคำร้องครั้งเดียว, HeadObject ทุกไฟล์พร้อมกัน, INSERT ทุกไฟล์ใน query เดียว
+//
 //   GET  /api/claims/{id}/evidence   รายการหลักฐาน + ลิงก์เปิดไฟล์ (presigned GET มีอายุ)
 //     Response 200: { count, hasEvidence, evidence: [{ id, file_name, content_type, file_size,
 //                     evidence_type, created_at, download_url }] }
@@ -42,7 +48,15 @@ const pool = new pg.Pool({
   ssl: { rejectUnauthorized: false },
   max: 1,
   connectionTimeoutMillis: 3000,
+  // V6-03: ใช้ connection เดิมข้าม invocation ได้ ถ้าว่างไม่เกิน 4 นาที
+  //   ค่าเริ่มต้นของ pg คือ 10 วินาที ทำให้ request ที่ห่างกันเกิน 10 วิ ต้องเปิด connection (TLS) ใหม่ทุกครั้ง
+  //   ไม่ตั้งเป็น 0 (ไม่ปิดเลย) เพราะ connection ที่ว่างนานเกิน ~350 วิ ในเครือข่าย VPC อาจถูกตัดทิ้งเงียบๆ
+  idleTimeoutMillis: 240000,
 });
+
+// connection ที่ว่างอยู่ถูกตัดจากอีกฝั่ง (เช่น RDS รีสตาร์ต) -> pool จะส่ง event 'error'
+// ถ้าไม่มี handler นี้ Node จะ crash ทั้ง Lambda ส่วนถ้ามี pool จะทิ้ง connection นั้นแล้วเปิดใหม่เองใน request ถัดไป
+pool.on("error", (err) => console.error("pg pool idle client error:", err.message));
 
 const s3 = new S3Client({});
 const BUCKET = process.env.EVIDENCE_BUCKET;
@@ -218,51 +232,32 @@ async function listEvidence(claims, claimId) {
 // ---------------------------------------------------------------------
 // POST : ลงทะเบียนไฟล์ที่อัปโหลดแล้ว
 // ---------------------------------------------------------------------
-async function registerEvidence(claims, claimId, rawBody) {
-  const sub = claims.sub;
-  let body;
-  try {
-    body = JSON.parse(rawBody ?? "{}") || {};
-  } catch {
-    return respond(400, { message: "รูปแบบ JSON ไม่ถูกต้อง" });
-  }
+const MAX_BATCH = 10; // จำนวนไฟล์สูงสุดต่อ 1 request แบบหลายไฟล์
 
-  const evidenceId = body.evidence_id;
-  const objectKey = body.object_key;
-  const fileName =
-    typeof body.file_name === "string" ? body.file_name.trim() : "";
-  const contentType = body.content_type;
-  const fileSize = Number(body.file_size);
-  const evidenceType = body.evidence_type ?? "supporting";
+// ตรวจข้อมูลไฟล์ 1 รายการ -> { error } หรือข้อมูลที่ตรวจแล้ว
+const parseRegisterFile = (f) => {
+  const evidenceId = f?.evidence_id;
+  const objectKey = f?.object_key;
+  const fileName = typeof f?.file_name === "string" ? f.file_name.trim() : "";
+  const contentType = f?.content_type;
+  const fileSize = Number(f?.file_size);
+  const evidenceType = f?.evidence_type ?? "supporting";
 
-  if (!UUID_RE.test(evidenceId ?? ""))
-    return respond(400, { message: "evidence_id ไม่ถูกต้อง" });
-  if (!fileName || fileName.length > 255)
-    return respond(400, { message: "ชื่อไฟล์ไม่ถูกต้อง" });
+  if (!UUID_RE.test(evidenceId ?? "")) return { error: "evidence_id ไม่ถูกต้อง" };
+  if (!fileName || fileName.length > 255) return { error: "ชื่อไฟล์ไม่ถูกต้อง" };
   if (!EXT_BY_TYPE[contentType])
-    return respond(400, { message: "รองรับเฉพาะ PDF, JPG และ PNG" });
+    return { error: "รองรับเฉพาะ PDF, JPG และ PNG" };
   if (!Number.isInteger(fileSize) || fileSize <= 0 || fileSize > MAX_FILE_SIZE)
-    return respond(400, { message: "ไฟล์ต้องมีขนาดไม่เกิน 10 MB" });
+    return { error: "ไฟล์ต้องมีขนาดไม่เกิน 10 MB" };
   if (!EVIDENCE_TYPES.includes(evidenceType))
-    return respond(400, {
-      message: "evidence_type ต้องเป็น signed_form หรือ supporting",
-    });
+    return { error: "evidence_type ต้องเป็น signed_form หรือ supporting" };
 
-  const {
-    rows: [claim],
-  } = await pool.query(
-    "SELECT claimant_id, status FROM claim WHERE id = $1::uuid",
-    [claimId],
-  );
-  const denied = checkUploadPermission(claims, claim, evidenceType);
-  if (denied) return denied;
+  return { evidenceId, objectKey, fileName, contentType, fileSize, evidenceType };
+};
 
-  // key ต้องตรงกับที่ ClaimEvidencePresign ออกให้ (โฟลเดอร์ = sub เจ้าของคำร้อง)
-  const expectedKey = `${claim.claimant_id}/${claimId}/${evidenceId}.${EXT_BY_TYPE[contentType]}`;
-  if (objectKey !== expectedKey)
-    return respond(400, { message: "object_key ไม่ถูกต้อง" });
-
-  // ไฟล์ต้องอยู่ใน S3 จริง และตรงกับที่แจ้ง
+// ตรวจว่าไฟล์อยู่ใน S3 จริงและตรงกับที่แจ้ง -> null ถ้าผ่าน หรือข้อความ error (400)
+// error อื่นของ S3 (เช่น สิทธิ์ / เครือข่าย) โยนต่อให้ handler ตอบ 500
+const checkS3Object = async ({ objectKey, fileSize, contentType }) => {
   let head;
   try {
     head = await s3.send(
@@ -270,13 +265,47 @@ async function registerEvidence(claims, claimId, rawBody) {
     );
   } catch (err) {
     if (err.name === "NotFound" || err.$metadata?.httpStatusCode === 404)
-      return respond(400, { message: "ยังไม่พบไฟล์ใน S3 กรุณาอัปโหลดใหม่" });
+      return "ยังไม่พบไฟล์ใน S3 กรุณาอัปโหลดใหม่";
     throw err;
   }
   if (head.ContentLength !== fileSize || head.ContentType !== contentType)
-    return respond(400, {
-      message: "ไฟล์ใน S3 ไม่ตรงกับข้อมูลที่แจ้ง กรุณาอัปโหลดใหม่",
-    });
+    return "ไฟล์ใน S3 ไม่ตรงกับข้อมูลที่แจ้ง กรุณาอัปโหลดใหม่";
+  return null;
+};
+
+async function registerEvidence(claims, claimId, rawBody) {
+  let body;
+  try {
+    body = JSON.parse(rawBody ?? "{}") || {};
+  } catch {
+    return respond(400, { message: "รูปแบบ JSON ไม่ถูกต้อง" });
+  }
+
+  if (Array.isArray(body.files))
+    return registerEvidenceBatch(claims, claimId, body.files);
+
+  // ---------- ไฟล์เดียว (แบบเดิม) ----------
+  const sub = claims.sub;
+  const file = parseRegisterFile(body);
+  if (file.error) return respond(400, { message: file.error });
+
+  const {
+    rows: [claim],
+  } = await pool.query(
+    "SELECT claimant_id, status FROM claim WHERE id = $1::uuid",
+    [claimId],
+  );
+  const denied = checkUploadPermission(claims, claim, file.evidenceType);
+  if (denied) return denied;
+
+  // key ต้องตรงกับที่ ClaimEvidencePresign ออกให้ (โฟลเดอร์ = sub เจ้าของคำร้อง)
+  const expectedKey = `${claim.claimant_id}/${claimId}/${file.evidenceId}.${EXT_BY_TYPE[file.contentType]}`;
+  if (file.objectKey !== expectedKey)
+    return respond(400, { message: "object_key ไม่ถูกต้อง" });
+
+  // ไฟล์ต้องอยู่ใน S3 จริง และตรงกับที่แจ้ง
+  const s3Error = await checkS3Object(file);
+  if (s3Error) return respond(400, { message: s3Error });
 
   const {
     rows: [row],
@@ -287,16 +316,96 @@ async function registerEvidence(claims, claimId, rawBody) {
      RETURNING id, claim_id, file_name, content_type, file_size::int AS file_size,
                evidence_type, created_at`,
     [
-      evidenceId,
+      file.evidenceId,
       claimId,
-      objectKey,
-      fileName,
-      contentType,
-      fileSize,
-      evidenceType,
+      file.objectKey,
+      file.fileName,
+      file.contentType,
+      file.fileSize,
+      file.evidenceType,
       sub,
     ],
   );
 
   return respond(201, row);
+}
+
+// ---------- หลายไฟล์ ----------
+async function registerEvidenceBatch(claims, claimId, inputs) {
+  if (inputs.length === 0 || inputs.length > MAX_BATCH)
+    return respond(400, { message: `ส่งได้ครั้งละ 1-${MAX_BATCH} ไฟล์` });
+
+  // อ่านคำร้องครั้งเดียว ใช้ตรวจสิทธิ์ได้ทุกไฟล์
+  const {
+    rows: [claim],
+  } = await pool.query(
+    "SELECT claimant_id, status FROM claim WHERE id = $1::uuid",
+    [claimId],
+  );
+  if (!claim) return respond(404, { message: "ไม่พบคำร้องนี้" });
+
+  const fail = (status, message) => ({ ok: false, status, message });
+  const results = new Array(inputs.length);
+  const files = inputs.map(parseRegisterFile);
+
+  // ตรวจข้อมูล สิทธิ์ และ object_key ของแต่ละไฟล์
+  files.forEach((file, i) => {
+    if (file.error) {
+      results[i] = fail(400, file.error);
+      return;
+    }
+    const denied = checkUploadPermission(claims, claim, file.evidenceType);
+    if (denied) {
+      results[i] = fail(denied.statusCode, JSON.parse(denied.body).message);
+      return;
+    }
+    const expectedKey = `${claim.claimant_id}/${claimId}/${file.evidenceId}.${EXT_BY_TYPE[file.contentType]}`;
+    if (file.objectKey !== expectedKey)
+      results[i] = fail(400, "object_key ไม่ถูกต้อง");
+  });
+
+  // ไฟล์ต้องอยู่ใน S3 จริง (ตรวจทุกไฟล์พร้อมกัน)
+  await Promise.all(
+    files.map(async (file, i) => {
+      if (results[i]) return;
+      const s3Error = await checkS3Object(file);
+      if (s3Error) results[i] = fail(400, s3Error);
+    }),
+  );
+
+  // บันทึกทุกไฟล์ที่ผ่านใน query เดียว
+  // ไฟล์ที่เคยลงทะเบียนแล้ว (id / object_key ซ้ำ) ถูกข้าม -> ตอบ 409 เหมือนแบบไฟล์เดียว
+  const valid = files.filter((_, i) => !results[i]);
+  if (valid.length > 0) {
+    const { rows } = await pool.query(
+      `INSERT INTO claim_evidence
+              (id, claim_id, object_key, file_name, content_type, file_size, evidence_type, uploaded_by)
+       SELECT t.id, $1::uuid, t.object_key, t.file_name, t.content_type, t.file_size, t.evidence_type, $2::uuid
+         FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[])
+              AS t(id, object_key, file_name, content_type, file_size, evidence_type)
+       ON CONFLICT DO NOTHING
+       RETURNING id, claim_id, file_name, content_type, file_size::int AS file_size,
+                 evidence_type, created_at`,
+      [
+        claimId,
+        claims.sub,
+        valid.map((f) => f.evidenceId),
+        valid.map((f) => f.objectKey),
+        valid.map((f) => f.fileName),
+        valid.map((f) => f.contentType),
+        valid.map((f) => f.fileSize),
+        valid.map((f) => f.evidenceType),
+      ],
+    );
+    const inserted = new Map(rows.map((r) => [r.id, r]));
+    files.forEach((file, i) => {
+      if (results[i]) return;
+      const row = inserted.get(file.evidenceId.toLowerCase());
+      results[i] = row
+        ? { ok: true, evidence: row }
+        : fail(409, "ไฟล์นี้ลงทะเบียนแล้ว");
+    });
+  }
+
+  return respond(200, { results });
 }
