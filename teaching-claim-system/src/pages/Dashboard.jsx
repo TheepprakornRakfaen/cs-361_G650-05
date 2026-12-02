@@ -710,16 +710,15 @@ export default function Dashboard({
             )}
           </SectionCard>
           </div>
-          <RequestStatusPanel counts={counts} goMyClaims={goMyClaims} />
-        </div>
-
-        {/* โควตาชั่วโมงสอน */}
-        <div className="lg:col-span-2">
           <QuotaPanel
             quotaCourses={quotaCourses}
             quotaSummary={quotaSummary}
             gradient={gradient}
           />
+        </div>
+
+        <div className="lg:col-span-2">
+          <RequestStatusPanel counts={counts} goMyClaims={goMyClaims} />
         </div>
       </div>
 
