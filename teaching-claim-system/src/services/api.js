@@ -365,9 +365,43 @@ export function getCourses(termId, options = {}) {
  * =====================
  */
 
-// คืน { users: [{ user_id, username, name }] }
+// คืนบัญชี Cognito พร้อม role groups, สถานะ และข้อมูล section ที่ซิงก์แล้ว
 export function getAdminUsers() {
   return apiRequest("/api/admin/users", { method: "GET" });
+}
+
+// { email, name, roles } → สร้างบัญชี Cognito และส่งอีเมลคำเชิญ
+export function createAdminUser(payload) {
+  return apiRequest("/api/admin/users", { method: "POST", body: payload });
+}
+
+// { roles: [TEACHER|TA|REVIEWER|APPROVER|ADMIN] } → { user_id, roles }
+export function saveAdminUserRoles(userId, roles) {
+  return apiRequest(
+    `/api/admin/users/${encodeURIComponent(userId)}/roles`,
+    { method: "PUT", body: { roles } },
+  );
+}
+
+export function updateAdminUserName(userId, name) {
+  return apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    body: { name },
+  });
+}
+
+export function setAdminUserEnabled(userId, enabled) {
+  return apiRequest(
+    `/api/admin/users/${encodeURIComponent(userId)}/status`,
+    { method: "PUT", body: { enabled } },
+  );
+}
+
+export function resendAdminUserInvitation(userId) {
+  return apiRequest(
+    `/api/admin/users/${encodeURIComponent(userId)}/invitation`,
+    { method: "POST" },
+  );
 }
 
 // { course_code, course_name_th, course_name_en, term_id, section_no } → { section_id }

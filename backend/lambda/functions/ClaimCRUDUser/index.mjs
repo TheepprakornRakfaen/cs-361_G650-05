@@ -56,7 +56,9 @@ export const handler = async (event) => {
 
   const username = c.email ?? c["cognito:username"];
   const name =
-    [c.given_name, c.family_name].filter(Boolean).join(" ") || username;
+    c.name ||
+    [c.given_name, c.family_name].filter(Boolean).join(" ") ||
+    username;
 
   const client = await pool.connect();
   try {

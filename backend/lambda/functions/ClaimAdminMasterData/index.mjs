@@ -4,8 +4,12 @@
 //
 // API Gateway: resource เดียว /api/admin/{proxy+} (ANY, Cognito authorizer, Lambda proxy)
 //
-//   GET    /api/admin/users                      -> ผู้ใช้ใน app_user (หน้าผู้ใช้งาน + ให้เลือกเป็นผู้สอน)
-//          + staff_roles / section_count จาก section_staff (กลุ่ม Cognito ไม่ได้เก็บใน DB)
+//   GET    /api/admin/users                      -> ผู้ใช้ Cognito + staff_roles / section_count ที่ซิงก์แล้ว
+//   POST   /api/admin/users                      -> สร้างบัญชี Cognito พร้อม role groups
+//   PUT    /api/admin/users/{user_id}/roles      -> แทนที่ role groups ที่ระบบจัดการ
+//   PATCH  /api/admin/users/{user_id}            -> แก้ชื่อแสดงผล
+//   PUT    /api/admin/users/{user_id}/status      -> เปิด/ปิดบัญชี
+//   POST   /api/admin/users/{user_id}/invitation -> ส่งคำเชิญใหม่
 //   POST   /api/admin/sections                   -> เพิ่ม section (สร้าง/อัปเดต course ตาม code)
 //          { course_code, course_name_th, course_name_en?, term_id, section_no }
 //   DELETE /api/admin/sections/{id}              -> ลบ section (ต้องไม่มีคำขอเบิกอ้างถึง)
@@ -17,8 +21,30 @@
 //
 // Environment variables:
 //   DATABASE_URL = postgres://claim_admin:<PASSWORD>@<RDS_ENDPOINT>:5432/claims
+//   COGNITO_USER_POOL_ID = User Pool ที่ใช้จัดการ role groups
 // =====================================================================
+import {
+  AdminCreateUserCommand,
+  AdminDeleteUserCommand,
+  AdminDisableUserCommand,
+  AdminEnableUserCommand,
+  AdminAddUserToGroupCommand,
+  AdminListGroupsForUserCommand,
+  AdminRemoveUserFromGroupCommand,
+  AdminUpdateUserAttributesCommand,
+  CognitoIdentityProviderClient,
+  ListUsersCommand,
+  ListUsersInGroupCommand,
+} from "@aws-sdk/client-cognito-identity-provider";
 import pg from "pg";
+import {
+  MANAGED_ROLE_GROUPS,
+  normalizeRequestedRoles,
+  planRoleGroupChanges,
+  rolesFromGroups,
+  wouldRemoveLastAdmin,
+} from "./roleGroups.mjs";
+import { normalizeNewUser, normalizeUserName } from "./userAccounts.mjs";
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -26,10 +52,33 @@ const pool = new pg.Pool({
   max: 1,
   connectionTimeoutMillis: 3000,
 });
+const cognito = new CognitoIdentityProviderClient({});
+const userPoolId = process.env.COGNITO_USER_POOL_ID;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STAFF_ROLES = ["INSTRUCTOR", "TA"];
+
+async function cognitoRequest(command) {
+  if (!userPoolId) {
+    const error = new Error("COGNITO_USER_POOL_ID is not configured");
+    error.cognitoError = true;
+    throw error;
+  }
+
+  try {
+    return await cognito.send(command);
+  } catch (cause) {
+    console.error(
+      "Cognito request failed:",
+      cause.name,
+      cause.$metadata?.httpStatusCode,
+    );
+    const error = new Error("Cognito request failed", { cause });
+    error.cognitoError = true;
+    throw error;
+  }
+}
 
 const respond = (statusCode, body) => ({
   statusCode,
@@ -37,7 +86,7 @@ const respond = (statusCode, body) => ({
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type,Authorization",
-    "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
+    "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
   },
   body: JSON.stringify(body),
 });
@@ -74,13 +123,35 @@ export const handler = async (event) => {
   const body = parseBody(event);
   if (body === null) return respond(400, { message: "JSON ไม่ถูกต้อง" });
 
-  // proxy = "sections", "sections/12", "section-staff", "users"
+  // proxy = "sections", "section-staff", "users", "users/{id}/{action}"
   const parts = String(event.pathParameters?.proxy ?? "")
     .split("/")
     .filter(Boolean);
   const route = `${event.httpMethod} ${parts[0] ?? ""}`;
 
   try {
+    if (parts[0] === "users") {
+      if (event.httpMethod === "POST" && parts.length === 1) {
+        return await createUser(body, claims.sub);
+      }
+      if (parts.length === 2 && event.httpMethod === "PATCH") {
+        return await updateUserName(parts[1], body, claims.sub);
+      }
+      if (parts.length === 3 && parts[2] === "roles" && event.httpMethod === "PUT") {
+        return await updateUserRoles(parts[1], body, claims.sub);
+      }
+      if (parts.length === 3 && parts[2] === "status" && event.httpMethod === "PUT") {
+        return await updateUserStatus(parts[1], body, claims.sub);
+      }
+      if (
+        parts.length === 3 &&
+        parts[2] === "invitation" &&
+        event.httpMethod === "POST"
+      ) {
+        return await resendUserInvitation(parts[1], claims.sub);
+      }
+    }
+
     switch (route) {
       case "GET users":
         return await listUsers();
@@ -98,6 +169,26 @@ export const handler = async (event) => {
         return respond(404, { message: "ไม่พบ endpoint นี้" });
     }
   } catch (err) {
+    if (err.cognitoError) {
+      const cause = err.cause;
+      if (cause?.name === "UserNotFoundException") {
+        return respond(404, { message: "ไม่พบผู้ใช้ใน Cognito" });
+      }
+      if (
+        cause?.name === "UsernameExistsException" ||
+        cause?.name === "AliasExistsException"
+      ) {
+        return respond(409, { message: "อีเมลนี้มีบัญชีอยู่แล้ว" });
+      }
+      if (cause?.name === "InvalidParameterException") {
+        return respond(400, { message: "ข้อมูลบัญชีไม่ถูกต้องตามข้อกำหนดของ Cognito" });
+      }
+      return respond(502, {
+        message:
+          "ดำเนินการกับบัญชี Cognito ไม่สำเร็จ กรุณาตรวจสิทธิ์และการเชื่อมต่อของ Lambda Admin",
+      });
+    }
+
     console.error("DB error:", err.code, err.message);
     if (err.code === "23505")
       return respond(409, { message: "ข้อมูลซ้ำกับที่มีอยู่แล้ว" });
@@ -113,7 +204,7 @@ export const handler = async (event) => {
 // GET /api/admin/users
 // ---------------------------------------------------------------------
 async function listUsers() {
-  const { rows } = await pool.query(
+  const { rows: appUsers } = await pool.query(
     `SELECT u.cognito_sub AS user_id,
             u.username,
             u.name,
@@ -126,7 +217,476 @@ async function listUsers() {
       GROUP BY u.cognito_sub
       ORDER BY u.name, u.username`,
   );
-  return respond(200, { count: rows.length, users: rows });
+  const [cognitoUsers, memberships] = await Promise.all([
+    listCognitoUsers(),
+    listRoleMemberships(),
+  ]);
+  const appUsersById = new Map(
+    appUsers.map((user) => [user.user_id, user]),
+  );
+  const users = cognitoUsers
+    .map((cognitoUser) => {
+      const attributes = Object.fromEntries(
+       (cognitoUser.Attributes ?? []).map(({ Name, Value }) => [Name, Value]),
+      );
+      const userId = attributes.sub;
+      if (!userId) {
+       console.error("Cognito user has no sub:", cognitoUser.Username);
+       return null;
+      }
+
+      const appUser = appUsersById.get(userId);
+      const username = attributes.email || appUser?.username || cognitoUser.Username;
+      const name =
+       attributes.name ||
+       appUser?.name ||
+       [attributes.given_name, attributes.family_name].filter(Boolean).join(" ") ||
+       username;
+
+      return {
+       user_id: userId,
+       username,
+       email: attributes.email ?? appUser?.username ?? "",
+       name,
+       created_at:
+         appUser?.created_at ?? cognitoUser.UserCreateDate?.toISOString() ?? null,
+       staff_roles: appUser?.staff_roles ?? [],
+       section_count: appUser?.section_count ?? 0,
+       cognito_roles: memberships.get(userId) ?? [],
+       enabled: cognitoUser.Enabled !== false,
+       user_status: cognitoUser.UserStatus ?? "UNKNOWN",
+       synced: Boolean(appUser),
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name, "th"));
+
+  return respond(200, {
+    count: users.length,
+    users,
+  });
+}
+
+async function listCognitoUsers() {
+  const users = [];
+  let nextToken;
+
+  do {
+    const result = await cognitoRequest(
+      new ListUsersCommand({
+       Limit: 60,
+       PaginationToken: nextToken,
+       UserPoolId: userPoolId,
+      }),
+    );
+    users.push(...(result.Users ?? []));
+    nextToken = result.PaginationToken;
+  } while (nextToken);
+
+  return users;
+}
+
+async function listUsersInGroup(groupName) {
+  const users = [];
+  let nextToken;
+
+  do {
+    const result = await cognitoRequest(
+      new ListUsersInGroupCommand({
+        GroupName: groupName,
+        Limit: 60,
+        NextToken: nextToken,
+        UserPoolId: userPoolId,
+      }),
+    );
+    users.push(...(result.Users ?? []));
+    nextToken = result.NextToken;
+  } while (nextToken);
+
+  return users;
+}
+
+async function findCognitoUserBySub(userId) {
+  const result = await cognitoRequest(
+    new ListUsersCommand({
+      Filter: `sub = "${userId}"`,
+      Limit: 1,
+      UserPoolId: userPoolId,
+    }),
+  );
+  return result.Users?.[0] ?? null;
+}
+
+async function listRoleMemberships() {
+  const groups = await Promise.all(
+    MANAGED_ROLE_GROUPS.map(async (groupName) => ({
+      groupName,
+      users: await listUsersInGroup(groupName).catch((error) => {
+        if (
+          groupName === "STAFF" &&
+          error.cause?.name === "ResourceNotFoundException"
+        ) {
+          return [];
+        }
+        throw error;
+      }),
+    })),
+  );
+  const memberships = new Map();
+
+  for (const { groupName, users } of groups) {
+    for (const user of users) {
+      const userId = user.Attributes?.find(({ Name }) => Name === "sub")?.Value;
+      if (!userId) continue;
+
+      const roles = memberships.get(userId) ?? [];
+      roles.push(groupName);
+      memberships.set(userId, roles);
+    }
+  }
+
+  for (const [userId, groupsForUser] of memberships) {
+    memberships.set(userId, rolesFromGroups(groupsForUser));
+  }
+
+  return memberships;
+}
+
+async function createUser(body, actorSub) {
+  const account = normalizeNewUser(body);
+  if (!account) {
+    return respond(400, {
+      message: "ต้องระบุอีเมล ชื่อ 2-100 ตัวอักษร และอย่างน้อยหนึ่งบทบาท",
+    });
+  }
+
+  const existing = await pool.query(
+    "SELECT 1 FROM app_user WHERE lower(username) = lower($1) LIMIT 1",
+    [account.email],
+  );
+  if (existing.rowCount) {
+    return respond(409, { message: "อีเมลนี้มีประวัติผู้ใช้ในระบบแล้ว" });
+  }
+
+  let createdUser;
+  let userId;
+  try {
+    const result = await cognitoRequest(
+      new AdminCreateUserCommand({
+        MessageAction: "SUPPRESS",
+        UserAttributes: [
+          { Name: "email", Value: account.email },
+          { Name: "name", Value: account.name },
+        ],
+        UserPoolId: userPoolId,
+        Username: account.email,
+      }),
+    );
+    createdUser = result.User;
+    userId = createdUser?.Attributes?.find(({ Name }) => Name === "sub")?.Value;
+    if (!createdUser?.Username || !UUID_RE.test(String(userId ?? ""))) {
+      const error = new Error("Cognito did not return the created user's identity");
+      error.cognitoError = true;
+      throw error;
+    }
+
+    for (const groupName of account.roles) {
+      await cognitoRequest(
+        new AdminAddUserToGroupCommand({
+          GroupName: groupName,
+          UserPoolId: userPoolId,
+          Username: createdUser.Username,
+        }),
+      );
+    }
+  } catch (error) {
+    if (createdUser?.Username) {
+      try {
+        await cognitoRequest(
+          new AdminDeleteUserCommand({
+            UserPoolId: userPoolId,
+            Username: createdUser.Username,
+          }),
+        );
+      } catch (cleanupError) {
+        console.error(
+          "Could not remove incomplete Cognito user:",
+          userId,
+          cleanupError.cause?.name ?? cleanupError.message,
+        );
+        return respond(502, {
+          message:
+            "สร้างบัญชีไว้แล้วแต่กำหนดบทบาทไม่สำเร็จและล้างบัญชีไม่สำเร็จ กรุณาตรวจสอบผู้ใช้รายนี้ก่อนดำเนินการต่อ",
+          user_id: userId,
+          account_created: true,
+        });
+      }
+    }
+    throw error;
+  }
+
+  try {
+    await cognitoRequest(
+      new AdminCreateUserCommand({
+        DesiredDeliveryMediums: ["EMAIL"],
+        MessageAction: "RESEND",
+        UserPoolId: userPoolId,
+        Username: createdUser.Username,
+      }),
+    );
+  } catch (error) {
+    console.error("Could not send Cognito invitation:", userId);
+    return respond(502, {
+      message:
+        "สร้างบัญชีและกำหนดบทบาทแล้ว แต่ส่งอีเมลเชิญไม่สำเร็จ ใช้ปุ่มส่งคำเชิญอีกครั้งได้",
+      user_id: userId,
+      account_created: true,
+    });
+  }
+
+  console.info(
+    JSON.stringify({
+      event: "admin.user.created",
+      actor_sub: actorSub,
+      target_sub: userId,
+      roles: account.roles,
+    }),
+  );
+  return respond(201, {
+    user_id: userId,
+    email: account.email,
+    name: account.name,
+    roles: account.roles,
+    invitation_sent: true,
+  });
+}
+
+async function updateUserName(rawUserId, body, actorSub) {
+  const userId = String(rawUserId ?? "");
+  const name = normalizeUserName(body.name);
+  if (!UUID_RE.test(userId)) {
+    return respond(400, { message: "รหัสผู้ใช้ไม่ถูกต้อง" });
+  }
+  if (!name) {
+    return respond(400, { message: "ชื่อต้องมีความยาว 2-100 ตัวอักษร" });
+  }
+
+  const cognitoUser = await findCognitoUserBySub(userId);
+  if (!cognitoUser?.Username) {
+    return respond(404, { message: "ไม่พบผู้ใช้ใน Cognito" });
+  }
+
+  await cognitoRequest(
+    new AdminUpdateUserAttributesCommand({
+      UserAttributes: [{ Name: "name", Value: name }],
+      UserPoolId: userPoolId,
+      Username: cognitoUser.Username,
+    }),
+  );
+
+  try {
+    await pool.query(
+      `UPDATE app_user
+          SET name = $1, synced_at = now()
+        WHERE cognito_sub = $2::uuid`,
+      [name, userId],
+    );
+  } catch (error) {
+    console.error("Could not sync admin-edited name to app_user:", error.code);
+    return respond(502, {
+      message:
+        "แก้ชื่อใน Cognito แล้ว แต่ซิงก์ฐานข้อมูลไม่สำเร็จ กรุณาโหลดข้อมูลใหม่และตรวจสอบอีกครั้ง",
+    });
+  }
+
+  console.info(
+    JSON.stringify({
+      event: "admin.user.name_updated",
+      actor_sub: actorSub,
+      target_sub: userId,
+    }),
+  );
+  return respond(200, { user_id: userId, name });
+}
+
+async function withAdminMutationLock(operation) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1, $2)", [36105, 1]);
+    const result = await operation();
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function updateUserStatus(rawUserId, body, actorSub) {
+  const userId = String(rawUserId ?? "");
+  if (!UUID_RE.test(userId)) {
+    return respond(400, { message: "รหัสผู้ใช้ไม่ถูกต้อง" });
+  }
+  if (typeof body.enabled !== "boolean") {
+    return respond(400, { message: "สถานะบัญชีไม่ถูกต้อง" });
+  }
+
+  return withAdminMutationLock(async () => {
+    const cognitoUser = await findCognitoUserBySub(userId);
+    if (!cognitoUser?.Username) {
+      return respond(404, { message: "ไม่พบผู้ใช้ใน Cognito" });
+    }
+    if (cognitoUser.Enabled === body.enabled) {
+      return respond(200, { user_id: userId, enabled: body.enabled });
+    }
+
+    if (!body.enabled) {
+      const groups = await cognitoRequest(
+        new AdminListGroupsForUserCommand({
+          UserPoolId: userPoolId,
+          Username: cognitoUser.Username,
+        }),
+      );
+      if ((groups.Groups ?? []).some(({ GroupName }) => GroupName === "ADMIN")) {
+        const admins = (await listUsersInGroup("ADMIN")).filter(
+          (admin) => admin.Enabled !== false,
+        );
+        if (admins.length <= 1) {
+          return respond(409, {
+            message: "ไม่สามารถปิดบัญชีผู้ดูแลระบบคนสุดท้ายได้",
+          });
+        }
+      }
+    }
+
+    const command = body.enabled
+      ? new AdminEnableUserCommand({
+          UserPoolId: userPoolId,
+          Username: cognitoUser.Username,
+        })
+      : new AdminDisableUserCommand({
+          UserPoolId: userPoolId,
+          Username: cognitoUser.Username,
+        });
+    await cognitoRequest(command);
+
+    console.info(
+      JSON.stringify({
+        event: "admin.user.status_updated",
+        actor_sub: actorSub,
+        target_sub: userId,
+        enabled: body.enabled,
+      }),
+    );
+    return respond(200, { user_id: userId, enabled: body.enabled });
+  });
+}
+
+async function resendUserInvitation(rawUserId, actorSub) {
+  const userId = String(rawUserId ?? "");
+  if (!UUID_RE.test(userId)) {
+    return respond(400, { message: "รหัสผู้ใช้ไม่ถูกต้อง" });
+  }
+
+  const cognitoUser = await findCognitoUserBySub(userId);
+  if (!cognitoUser?.Username) {
+    return respond(404, { message: "ไม่พบผู้ใช้ใน Cognito" });
+  }
+  if (cognitoUser.Enabled === false) {
+    return respond(409, { message: "เปิดใช้งานบัญชีก่อนส่งคำเชิญ" });
+  }
+  if (cognitoUser.UserStatus !== "FORCE_CHANGE_PASSWORD") {
+    return respond(409, { message: "บัญชีนี้ไม่อยู่ในสถานะรอตั้งรหัสผ่าน" });
+  }
+
+  await cognitoRequest(
+    new AdminCreateUserCommand({
+      DesiredDeliveryMediums: ["EMAIL"],
+      MessageAction: "RESEND",
+      UserPoolId: userPoolId,
+      Username: cognitoUser.Username,
+    }),
+  );
+  console.info(
+    JSON.stringify({
+      event: "admin.user.invitation_resent",
+      actor_sub: actorSub,
+      target_sub: userId,
+    }),
+  );
+  return respond(200, { user_id: userId, invitation_sent: true });
+}
+
+async function updateUserRoles(rawUserId, body, actorSub) {
+  const userId = String(rawUserId ?? "");
+  const desiredRoles = normalizeRequestedRoles(body.roles);
+  if (!UUID_RE.test(userId)) {
+    return respond(400, { message: "รหัสผู้ใช้ไม่ถูกต้อง" });
+  }
+  if (!desiredRoles) {
+    return respond(400, { message: "รายการบทบาทไม่ถูกต้อง" });
+  }
+
+  return withAdminMutationLock(async () => {
+    const cognitoUser = await findCognitoUserBySub(userId);
+    if (!cognitoUser?.Username) {
+      return respond(404, { message: "ไม่พบผู้ใช้ใน Cognito" });
+    }
+
+    const groupsResult = await cognitoRequest(
+      new AdminListGroupsForUserCommand({
+        UserPoolId: userPoolId,
+        Username: cognitoUser.Username,
+      }),
+    );
+    const currentGroups = (groupsResult.Groups ?? []).map(
+      ({ GroupName }) => GroupName,
+    );
+
+    if (currentGroups.includes("ADMIN") && !desiredRoles.includes("ADMIN")) {
+      const admins = (await listUsersInGroup("ADMIN")).filter(
+        (admin) => admin.Enabled !== false,
+      );
+      if (wouldRemoveLastAdmin(currentGroups, desiredRoles, admins.length)) {
+        return respond(409, {
+          message: "ระบบต้องมีผู้ดูแลระบบอย่างน้อยหนึ่งคน",
+        });
+      }
+    }
+
+    const changes = planRoleGroupChanges(currentGroups, desiredRoles);
+    for (const groupName of changes.add) {
+      await cognitoRequest(
+        new AdminAddUserToGroupCommand({
+          GroupName: groupName,
+          UserPoolId: userPoolId,
+          Username: cognitoUser.Username,
+        }),
+      );
+    }
+    for (const groupName of changes.remove) {
+      await cognitoRequest(
+        new AdminRemoveUserFromGroupCommand({
+          GroupName: groupName,
+          UserPoolId: userPoolId,
+          Username: cognitoUser.Username,
+        }),
+      );
+    }
+
+    console.info(
+      JSON.stringify({
+        event: "admin.user.roles_updated",
+        actor_sub: actorSub,
+        target_sub: userId,
+        roles: desiredRoles,
+      }),
+    );
+    return respond(200, { user_id: userId, roles: desiredRoles });
+  });
 }
 
 // ---------------------------------------------------------------------

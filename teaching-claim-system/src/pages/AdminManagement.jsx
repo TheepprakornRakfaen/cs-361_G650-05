@@ -82,6 +82,11 @@ import {
   getCourses,
   getPeriods,
   getAdminUsers,
+  createAdminUser,
+  saveAdminUserRoles,
+  updateAdminUserName,
+  setAdminUserEnabled,
+  resendAdminUserInvitation,
   createSection,
   deleteSection,
   getSectionStaff,
@@ -200,6 +205,7 @@ const THAI_MONTHS = [
 export default function AdminManagement({ user, claims = [], onReload, terms: appTerms = [] }) {
   const [activeTab, setActiveTab] = useState("overview"); // overview | compTypes | masterData | rules | users | dataExchange
   const [masterSubTab, setMasterSubTab] = useState("courses"); // courses | terms | staff
+  const isDevMode = Boolean(getDevUser());
 
   // กล่องยืนยันทั่วไป (แทน window.confirm) — { title, message, confirmText, onConfirm }
   const [confirmState, setConfirmState] = useState(null);
@@ -395,6 +401,8 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
   const [sectionStaff, setSectionStaff] = useState([]);
   const [staffLoading, setStaffLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState([]);
+  const [adminUsersLoading, setAdminUsersLoading] = useState(false);
+  const [adminUsersError, setAdminUsersError] = useState("");
   const emptyStaffForm = { user_id: "", role: "INSTRUCTOR", max_hour: 45 };
   const [staffForm, setStaffForm] = useState(emptyStaffForm);
   const [staffEditing, setStaffEditing] = useState(false);
@@ -419,11 +427,22 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
   useEffect(() => {
     const needed = masterSubTab === "staff" || (activeTab === "users" && !getDevUser());
     if (!needed || adminUsers.length) return;
+    let active = true;
+    setAdminUsersLoading(true);
+    setAdminUsersError("");
     getAdminUsers()
-      .then((data) => setAdminUsers(Array.isArray(data?.users) ? data.users : []))
+      .then((data) => {
+        if (active) setAdminUsers(Array.isArray(data?.users) ? data.users : []);
+      })
       .catch((error) => {
-        setMasterMsg({ type: "error", text: `โหลดรายชื่อผู้ใช้ไม่สำเร็จ: ${error.message}` });
+        if (active) setAdminUsersError(error.message);
+      })
+      .finally(() => {
+        if (active) setAdminUsersLoading(false);
       });
+    return () => {
+      active = false;
+    };
   }, [masterSubTab, activeTab, adminUsers.length]);
 
   useEffect(() => {
@@ -593,9 +612,22 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
   const periodTotal = dbPeriods ? dbPeriodsTotal : localPeriods.length;
 
   // Users state
-  // ผู้ใช้จำลองแสดงเฉพาะโหมดทดลอง — ล็อกอินจริงยังไม่มี API รายชื่อผู้ใช้
+  // ผู้ใช้จำลองแสดงเฉพาะโหมดทดลอง; ล็อกอินจริงโหลดรายชื่อจาก Admin API
   const [usersList, setUsersList] = useState(() => (getDevUser() ? MOCK_USERS : []));
   const [userRoleModal, setUserRoleModal] = useState(null); // selected user
+  const [selectedUserRoles, setSelectedUserRoles] = useState([]);
+  const [savingUserRoles, setSavingUserRoles] = useState(false);
+  const [userRoleError, setUserRoleError] = useState("");
+  const [accountModal, setAccountModal] = useState(null);
+  const [accountForm, setAccountForm] = useState({
+    email: "",
+    name: "",
+    roles: [ROLE.TEACHER],
+  });
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [accountError, setAccountError] = useState("");
+  const [accountNotice, setAccountNotice] = useState("");
+  const [userActionId, setUserActionId] = useState(null);
   const [showMatrix, setShowMatrix] = useState(false);
   const [userSearch, setUserSearch] = useState("");
 
@@ -853,34 +885,281 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
     setTimeout(() => setSyncSuccessMsg(""), 4000);
   };
 
-  // Handlers for User Role Assignment (FR5)
-  const handleChangeUserRole = (userObj, newRole) => {
-    setUsersList((prev) =>
-      prev.map((u) => (u.username === userObj.username ? { ...u, role: newRole } : u))
-    );
-    setUserRoleModal(null);
+  const openUserRoleModal = (userObj) => {
+    const roles =
+      userObj.roles ??
+      Object.entries(ROLE_META)
+        .filter(([, meta]) => userObj.role?.split(", ").includes(meta.label))
+        .map(([roleKey]) => roleKey);
+    setSelectedUserRoles(roles);
+    setUserRoleError("");
+    setUserRoleModal(userObj);
+  };
+
+  const handleSaveUserRoles = async () => {
+    if (!userRoleModal || savingUserRoles) return;
+    setSavingUserRoles(true);
+    setUserRoleError("");
+
+    try {
+      if (isDevMode) {
+        const roleLabels = selectedUserRoles
+          .map((roleKey) => ROLE_META[roleKey]?.label)
+          .filter(Boolean)
+          .join(", ");
+        setUsersList((prev) =>
+          prev.map((entry) =>
+            entry.username === userRoleModal.username
+              ? { ...entry, role: roleLabels, roles: selectedUserRoles }
+              : entry,
+          ),
+        );
+      } else {
+        const result = await saveAdminUserRoles(
+          userRoleModal.userId,
+          selectedUserRoles,
+        );
+        setAdminUsers((prev) =>
+          prev.map((entry) =>
+            entry.user_id === result.user_id
+              ? { ...entry, cognito_roles: result.roles }
+              : entry,
+          ),
+        );
+      }
+
+      setUserRoleModal(null);
+    } catch (error) {
+      setUserRoleError(error.message);
+      if (!isDevMode) {
+        try {
+          const data = await getAdminUsers();
+          setAdminUsers(Array.isArray(data?.users) ? data.users : []);
+        } catch (reloadError) {
+          setUserRoleError(
+            `${error.message} และโหลดสถานะล่าสุดไม่สำเร็จ: ${reloadError.message}`,
+          );
+        }
+      }
+    } finally {
+      setSavingUserRoles(false);
+    }
+  };
+
+  const reloadAdminUsers = async () => {
+    if (isDevMode) return;
+    setAdminUsersLoading(true);
+    setAdminUsersError("");
+    try {
+      const data = await getAdminUsers();
+      setAdminUsers(Array.isArray(data?.users) ? data.users : []);
+    } catch (error) {
+      setAdminUsersError(error.message);
+      throw error;
+    } finally {
+      setAdminUsersLoading(false);
+    }
+  };
+
+  const openCreateAccount = () => {
+    setAccountForm({ email: "", name: "", roles: [ROLE.TEACHER] });
+    setAccountError("");
+    setAccountNotice("");
+    setAccountModal({ mode: "create" });
+  };
+
+  const openEditAccount = (userObj) => {
+    setAccountForm({ email: userObj.email || "", name: userObj.name || "", roles: [] });
+    setAccountError("");
+    setAccountNotice("");
+    setAccountModal({ mode: "edit", user: userObj });
+  };
+
+  const handleSaveAccount = async (event) => {
+    event.preventDefault();
+    if (!accountModal || savingAccount) return;
+
+    const name = accountForm.name.trim();
+    if (name.length < 2 || name.length > 100) {
+      setAccountError("ชื่อต้องมีความยาว 2-100 ตัวอักษร");
+      return;
+    }
+    if (
+      accountModal.mode === "create" &&
+      (!accountForm.email.trim() || accountForm.roles.length === 0)
+    ) {
+      setAccountError("กรุณาระบุอีเมลและเลือกอย่างน้อยหนึ่งบทบาท");
+      return;
+    }
+
+    setSavingAccount(true);
+    setAccountError("");
+    let accountMutationSucceeded = false;
+    try {
+      if (accountModal.mode === "create") {
+        const email = accountForm.email.trim().toLowerCase();
+        if (isDevMode) {
+          const roles = [...accountForm.roles];
+          setUsersList((prev) => [
+            {
+              username: email,
+              email,
+              name,
+              firstName: name,
+              roles,
+              role: roles.map((role) => ROLE_META[role]?.label).filter(Boolean).join(", "),
+              enabled: true,
+              userStatus: "FORCE_CHANGE_PASSWORD",
+              department: "ยังไม่เข้าสู่ระบบ",
+            },
+            ...prev,
+          ]);
+          accountMutationSucceeded = true;
+        } else {
+          await createAdminUser({ email, name, roles: accountForm.roles });
+          accountMutationSucceeded = true;
+          await reloadAdminUsers();
+        }
+        setAccountNotice("สร้างบัญชีและส่งอีเมลคำเชิญแล้ว");
+      } else {
+        const target = accountModal.user;
+        if (isDevMode) {
+          setUsersList((prev) =>
+            prev.map((entry) =>
+              entry.username === target.username
+                ? { ...entry, name, firstName: name }
+                : entry,
+            ),
+          );
+          accountMutationSucceeded = true;
+        } else {
+          await updateAdminUserName(target.userId, name);
+          accountMutationSucceeded = true;
+          await reloadAdminUsers();
+        }
+        setAccountNotice("อัปเดตชื่อบัญชีแล้ว");
+      }
+
+      setAccountModal(null);
+    } catch (error) {
+      if (accountMutationSucceeded) {
+        setAccountModal(null);
+        setAccountNotice(`บันทึกบัญชีแล้ว แต่โหลดรายการไม่สำเร็จ: ${error.message}`);
+        return;
+      }
+
+      setAccountError(error.message);
+      if (!isDevMode) {
+        try {
+          await reloadAdminUsers();
+          if (error.data?.account_created) {
+            setAccountModal(null);
+            setAccountNotice(error.message);
+          }
+        } catch (reloadError) {
+          if (error.data?.account_created) {
+            setAccountModal(null);
+            setAccountNotice(
+              `${error.message} และโหลดรายการผู้ใช้ไม่สำเร็จ: ${reloadError.message}`,
+            );
+          } else {
+            setAccountError(
+              `${error.message} และโหลดสถานะล่าสุดไม่สำเร็จ: ${reloadError.message}`,
+            );
+          }
+        }
+      }
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const changeUserEnabled = async (userObj) => {
+    const userId = userObj.userId || userObj.username;
+    const enabled = userObj.enabled === false;
+    setUserActionId(userId);
+    setAccountNotice("");
+
+    try {
+      if (isDevMode) {
+        setUsersList((prev) =>
+          prev.map((entry) =>
+            entry.username === userObj.username ? { ...entry, enabled } : entry,
+          ),
+        );
+      } else {
+        await setAdminUserEnabled(userId, enabled);
+        await reloadAdminUsers();
+      }
+      setAccountNotice(enabled ? "เปิดใช้งานบัญชีแล้ว" : "ปิดใช้งานบัญชีแล้ว");
+    } catch (error) {
+      setAccountNotice(error.message);
+      if (!isDevMode) {
+        try {
+          await reloadAdminUsers();
+        } catch (reloadError) {
+          setAccountNotice(
+            `${error.message} และโหลดสถานะล่าสุดไม่สำเร็จ: ${reloadError.message}`,
+          );
+        }
+      }
+    } finally {
+      setUserActionId(null);
+    }
+  };
+
+  const confirmUserEnabledChange = (userObj) => {
+    const disabling = userObj.enabled !== false;
+    askConfirm({
+      title: disabling ? "ปิดบัญชีผู้ใช้นี้?" : "เปิดใช้งานบัญชีผู้ใช้นี้?",
+      message: disabling
+        ? "ผู้ใช้จะเข้าสู่ระบบไม่ได้ แต่ประวัติคำขอและข้อมูลเดิมจะยังอยู่"
+        : "ผู้ใช้จะกลับมาเข้าสู่ระบบได้อีกครั้ง",
+      confirmText: disabling ? "ปิดบัญชี" : "เปิดใช้งาน",
+      onConfirm: () => changeUserEnabled(userObj),
+    });
+  };
+
+  const resendUserInvitation = async (userObj) => {
+    setUserActionId(userObj.userId);
+    setAccountNotice("");
+    try {
+      await resendAdminUserInvitation(userObj.userId);
+      setAccountNotice(`ส่งคำเชิญไปที่ ${userObj.email} แล้ว`);
+    } catch (error) {
+      setAccountNotice(error.message);
+    } finally {
+      setUserActionId(null);
+    }
   };
 
   /*
-   * ล็อกอินจริง → ผู้ใช้จาก app_user (GET /api/admin/users)
-   * บทบาทแสดงจาก section_staff (อาจารย์/TA) เพราะกลุ่ม Cognito ไม่ได้เก็บใน DB
-   * ส่วนผู้ตรวจสอบ/ผู้อนุมัติ/ผู้ดูแลจึงขึ้นเป็น "ไม่ได้สอน section ใด"
+   * รายชื่อบัญชีมาจาก Cognito; section_count มาจาก app_user/section_staff
    */
-  const isDevMode = Boolean(getDevUser());
   const displayUsers = useMemo(() => {
-    if (isDevMode) return usersList;
+    if (isDevMode) {
+      return usersList.map((entry) => ({
+        ...entry,
+        roles:
+          entry.roles ??
+          Object.entries(ROLE_META)
+            .filter(([, meta]) => entry.role?.split(", ").includes(meta.label))
+            .map(([roleKey]) => roleKey),
+      }));
+    }
     return adminUsers.map((u) => {
-      const roles = (u.staff_roles || []).map((r) =>
-        r === "TA" ? "ผู้ช่วยสอน (TA)" : r === "INSTRUCTOR" ? "อาจารย์ผู้สอน" : r
-      );
+      const roles = Array.isArray(u.cognito_roles) ? u.cognito_roles : [];
       return {
         userId: u.user_id,
         username: u.username,
-        email: u.username?.includes("@") ? u.username : "-",
+        email: u.email || "-",
         name: u.name,
-        role: roles.length ? roles.join(", ") : "",
+        roles,
+        role: roles.map((roleKey) => ROLE_META[roleKey]?.label).filter(Boolean).join(", "),
         sectionCount: u.section_count ?? 0,
-        fromDb: true,
+        synced: Boolean(u.synced),
+        enabled: u.enabled !== false,
+        userStatus: u.user_status,
       };
     });
   }, [isDevMode, usersList, adminUsers]);
@@ -1794,7 +2073,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                             </option>
                           )}
                           {adminUsers
-                            .filter((u) => !usedInSection.has(u.user_id))
+                            .filter((u) => u.synced !== false && !usedInSection.has(u.user_id))
                             .map((u) => (
                               <option key={u.user_id} value={u.user_id}>
                                 {u.name} ({u.username})
@@ -2257,16 +2536,33 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowMatrix(!showMatrix)}
-                className="px-4 py-2 rounded-full border text-xs font-bold text-slate-700 bg-white hover:bg-slate-50"
-                style={{ borderColor: C.border }}
-              >
-                {showMatrix ? "ซ่อนตารางสิทธิ์" : "ดูตารางสิทธิ์ Matrix"}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMatrix(!showMatrix)}
+                  className="px-4 py-2 rounded-full border text-xs font-bold text-slate-700 bg-white hover:bg-slate-50"
+                  style={{ borderColor: C.border }}
+                >
+                  {showMatrix ? "ซ่อนตารางสิทธิ์" : "ดูตารางสิทธิ์ Matrix"}
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateAccount}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold text-white"
+                  style={{ background: C.tealDark }}
+                >
+                  <Plus size={15} />
+                  สร้างบัญชี
+                </button>
+              </div>
             </div>
           </div>
+
+          {accountNotice && (
+            <p className="rounded-2xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900" role="status">
+              {accountNotice}
+            </p>
+          )}
 
           {/* Access Control Matrix (If toggled) */}
           {showMatrix && (
@@ -2321,14 +2617,15 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
           {/* Users Table */}
           <SectionCard hoverable={false} className="p-0 overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-sm min-w-[650px]">
+              <table className="w-full text-sm min-w-[920px]">
                 <thead>
                   <tr style={{ background: "#F6F9FB", color: C.ink }}>
                     <th className="text-left px-5 py-3 font-semibold">ผู้ใช้งาน</th>
                     <th className="text-left px-4 py-3 font-semibold">อีเมล</th>
                     <th className="text-left px-4 py-3 font-semibold">สังกัด</th>
                     <th className="text-center px-4 py-3 font-semibold">บทบาทในระบบ</th>
-                    <th className="text-right px-5 py-3 font-semibold">เปลี่ยนบทบาท</th>
+                    <th className="text-center px-4 py-3 font-semibold">สถานะบัญชี</th>
+                    <th className="text-right px-5 py-3 font-semibold">จัดการ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: C.border }}>
@@ -2342,61 +2639,96 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                         {u.email}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
-                        {u.fromDb
-                          ? u.sectionCount > 0
-                            ? `สอน ${u.sectionCount} section`
-                            : "-"
-                          : u.department || "สาขาวิชาวิทยาการคอมพิวเตอร์"}
+                        {isDevMode
+                          ? u.department || "สาขาวิชาวิทยาการคอมพิวเตอร์"
+                          : u.synced
+                            ? u.sectionCount > 0
+                              ? `สอน ${u.sectionCount} section`
+                              : "-"
+                            : "ยังไม่เข้าสู่ระบบ"}
+                      </td>
+                      <td className="px-4 py-3.5 text-center">
+                        <div className="flex flex-wrap justify-center gap-1">
+                          {u.roles?.length ? (
+                            u.roles.map((roleKey) => (
+                              <RoleBadge key={roleKey} roleKey={roleKey} />
+                            ))
+                          ) : (
+                            <span className="text-xs text-slate-500">ไม่มีบทบาท</span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-center">
                         <span
-                          className="px-3 py-1 rounded-full text-xs font-bold inline-block"
-                          style={{
-                            background: u.role?.includes("TA")
-                              ? C.tealSoft
-                              : u.role?.includes("อาจารย์")
-                              ? C.tealSoft
-                              : u.role?.includes("ตรวจสอบ")
-                              ? C.violetSoft
-                              : u.role?.includes("อนุมัติ")
-                              ? C.greenSoft
-                              : "#FBEEE5",
-                            color: u.role?.includes("TA")
-                              ? C.tealDark
-                              : u.role?.includes("อาจารย์")
-                              ? C.tealDark
-                              : u.role?.includes("ตรวจสอบ")
-                              ? C.violet
-                              : u.role?.includes("อนุมัติ")
-                              ? C.green
-                              : "#C4622D",
-                          }}
+                          className={`inline-flex rounded-full px-2.5 py-1 text-[0.6875rem] font-semibold ${
+                            u.enabled === false
+                              ? "bg-rose-100 text-rose-700"
+                              : u.userStatus === "FORCE_CHANGE_PASSWORD"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-100 text-emerald-800"
+                          }`}
                         >
-                          {u.role || (u.fromDb ? "ไม่ได้สอน section ใด" : "ผู้ใช้งาน")}
+                          {u.enabled === false
+                            ? "ปิดใช้งาน"
+                            : u.userStatus === "FORCE_CHANGE_PASSWORD"
+                              ? "รอตั้งรหัสผ่าน"
+                              : "ใช้งาน"}
                         </span>
                       </td>
-                      <td className="px-5 py-3.5 text-right">
-                        {u.fromDb ? (
-                          <span className="text-[0.6875rem] text-slate-400">แก้ที่ Cognito group</span>
-                        ) : (
-                        <button
-                          type="button"
-                          onClick={() => setUserRoleModal(u)}
-                          className="px-3 py-1.5 rounded-full border text-xs font-semibold hover:bg-slate-100 text-slate-700"
-                          style={{ borderColor: C.border }}
-                        >
-                          แก้ไขบทบาท
-                        </button>
-                        )}
+                      <td className="px-5 py-3.5">
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditAccount(u)}
+                            className="px-2.5 py-1.5 rounded-full border text-[0.6875rem] font-semibold hover:bg-slate-100"
+                            style={{ borderColor: C.border }}
+                          >
+                            แก้ชื่อ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openUserRoleModal(u)}
+                            className="px-2.5 py-1.5 rounded-full border text-[0.6875rem] font-semibold hover:bg-slate-100"
+                            style={{ borderColor: C.border }}
+                          >
+                            แก้ role
+                          </button>
+                          {!isDevMode &&
+                            u.enabled !== false &&
+                            u.userStatus === "FORCE_CHANGE_PASSWORD" && (
+                              <button
+                                type="button"
+                                disabled={userActionId === u.userId}
+                                onClick={() => resendUserInvitation(u)}
+                                className="px-2.5 py-1.5 rounded-full border text-[0.6875rem] font-semibold hover:bg-slate-100 disabled:opacity-50"
+                                style={{ borderColor: C.border }}
+                              >
+                                ส่งคำเชิญใหม่
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            disabled={userActionId === (u.userId || u.username)}
+                            onClick={() => confirmUserEnabledChange(u)}
+                            className="px-2.5 py-1.5 rounded-full border text-[0.6875rem] font-semibold hover:bg-slate-100 disabled:opacity-50"
+                            style={{ borderColor: C.border }}
+                          >
+                            {u.enabled === false ? "เปิดใช้งาน" : "ปิดบัญชี"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
 
                   {filteredUsers.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-5 py-8 text-center text-xs text-slate-500">
+                      <td colSpan={6} className="px-5 py-8 text-center text-xs text-slate-500">
                         {displayUsers.length === 0
-                          ? "กำลังโหลดรายชื่อผู้ใช้... (ถ้าไม่ขึ้น ตรวจ Lambda ClaimAdminMasterData / สิทธิ์ ADMIN)"
+                          ? adminUsersError
+                            ? `โหลดรายชื่อผู้ใช้ไม่สำเร็จ: ${adminUsersError}`
+                            : adminUsersLoading
+                              ? "กำลังโหลดรายชื่อผู้ใช้..."
+                              : "ยังไม่มีบัญชีผู้ใช้"
                           : "ไม่พบผู้ใช้ที่ค้นหา"}
                       </td>
                     </tr>
@@ -2408,6 +2740,132 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
         </div>
       )}
 
+      {accountModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveAccount}
+            className="bg-white rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl"
+          >
+            <h3 className="font-extrabold text-base text-slate-900 mb-1">
+              {accountModal.mode === "create"
+                ? "สร้างบัญชีผู้ใช้"
+                : `แก้ไขชื่อ: ${accountModal.user.name}`}
+            </h3>
+            <p className="text-xs text-slate-500 mb-4">
+              {accountModal.mode === "create"
+                ? "ระบบจะส่งรหัสผ่านชั่วคราวและคำเชิญไปยังอีเมลที่ระบุ"
+                : "แก้ไขได้เฉพาะชื่อที่แสดง อีเมลและรหัสผ่านไม่สามารถแก้จากหน้านี้"}
+            </p>
+
+            {accountModal.mode === "create" ? (
+              <Field label="อีเมลสำหรับเข้าสู่ระบบ" required>
+                <input
+                  type="email"
+                  required
+                  maxLength={254}
+                  autoComplete="email"
+                  value={accountForm.email}
+                  onChange={(event) =>
+                    setAccountForm((current) => ({
+                      ...current,
+                      email: event.target.value,
+                    }))
+                  }
+                  className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                  style={{ borderColor: C.border }}
+                />
+              </Field>
+            ) : (
+              <p className="mb-4 text-xs text-slate-600">
+                อีเมล: <span className="font-mono">{accountModal.user.email}</span>
+              </p>
+            )}
+
+            <Field label="ชื่อที่แสดง" required>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={100}
+                autoComplete="name"
+                value={accountForm.name}
+                onChange={(event) =>
+                  setAccountForm((current) => ({
+                    ...current,
+                    name: event.target.value,
+                  }))
+                }
+                className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                style={{ borderColor: C.border }}
+              />
+            </Field>
+
+            {accountModal.mode === "create" && (
+              <fieldset className="mt-4">
+                <legend className="mb-2 text-sm font-semibold text-slate-700">
+                  บทบาทเริ่มต้น <span className="text-rose-500">*</span>
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {Object.values(ROLE).map((roleKey) => {
+                    const checked = accountForm.roles.includes(roleKey);
+                    return (
+                      <label
+                        key={roleKey}
+                        className={`flex items-center gap-2 rounded-xl border p-3 text-sm cursor-pointer ${
+                          checked ? "bg-teal-50 text-teal-900" : "hover:bg-slate-50"
+                        }`}
+                        style={{ borderColor: checked ? C.teal : C.border }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setAccountForm((current) => ({
+                              ...current,
+                              roles: checked
+                                ? current.roles.filter((role) => role !== roleKey)
+                                : [...current.roles, roleKey],
+                            }))
+                          }
+                          className="h-4 w-4 accent-teal-700"
+                        />
+                        {ROLE_META[roleKey]?.label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+
+            {accountError && (
+              <p className="mt-3 text-xs text-red-600" role="alert">
+                {accountError}
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingAccount}
+                onClick={() => setAccountModal(null)}
+                className="px-4 py-2 rounded-full border text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                style={{ borderColor: C.border }}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={savingAccount}
+                className="px-4 py-2 rounded-full text-xs font-bold text-white disabled:opacity-50"
+                style={{ background: C.tealDark }}
+              >
+                {savingAccount ? "กำลังบันทึก..." : "บันทึก"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Modal: เปลี่ยนบทบาทผู้ใช้ */}
       {userRoleModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
@@ -2416,40 +2874,64 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
               เปลี่ยนบทบาท: {userRoleModal.name}
             </h3>
             <p className="text-xs text-slate-500 mb-4">
-              เลือกบทบาทใหม่สำหรับผู้ใช้งานนี้เพื่อควบคุมสิทธิ์ในระบบ
+              {isDevMode
+                ? "เลือกบทบาทสำหรับทดสอบในโหมดทดลอง"
+                : "เลือกบทบาทที่ต้องการกำหนด ระบบจะบันทึกลง Cognito"}
             </p>
 
             <div className="space-y-2">
-              {[
-                { label: "อาจารย์ผู้สอน", roleKey: ROLE.TEACHER },
-                { label: "ผู้ช่วยสอน (TA)", roleKey: ROLE.TA },
-                { label: "เจ้าหน้าที่ตรวจสอบ", roleKey: ROLE.REVIEWER },
-                { label: "ผู้อนุมัติ", roleKey: ROLE.APPROVER },
-                { label: "ผู้ดูแลระบบ", roleKey: ROLE.ADMIN },
-              ].map(({ label, roleKey }) => (
+              {Object.values(ROLE).map((roleKey) => (
                 <button
                   key={roleKey}
                   type="button"
-                  onClick={() => handleChangeUserRole(userRoleModal, label)}
-                  className={`w-full text-left p-3 rounded-2xl border text-sm font-semibold transition-all flex items-center justify-between ${
-                    userRoleModal.role === label ? "bg-teal-50 border-teal-500 text-teal-900" : "hover:bg-slate-50"
+                  disabled={savingUserRoles}
+                  onClick={() =>
+                    setSelectedUserRoles((current) =>
+                      current.includes(roleKey)
+                        ? current.filter((role) => role !== roleKey)
+                        : [...current, roleKey],
+                    )
+                  }
+                  className={`w-full text-left p-3 rounded-2xl border text-sm font-semibold transition-all flex items-center justify-between disabled:opacity-50 ${
+                    selectedUserRoles.includes(roleKey) ? "bg-teal-50 border-teal-500 text-teal-900" : "hover:bg-slate-50"
                   }`}
-                  style={{ borderColor: userRoleModal.role === label ? C.teal : C.border }}
+                  style={{ borderColor: selectedUserRoles.includes(roleKey) ? C.teal : C.border }}
                 >
-                  <span>{label}</span>
-                  {userRoleModal.role === label && <Check size={16} className="text-teal-600" />}
+                  <span>{ROLE_META[roleKey]?.label}</span>
+                  {selectedUserRoles.includes(roleKey) && <Check size={16} className="text-teal-600" />}
                 </button>
               ))}
             </div>
 
-            <div className="mt-5 text-right">
+            {userRoleError && (
+              <p className="mt-3 text-xs text-red-600" role="alert">
+                {userRoleError}
+              </p>
+            )}
+            {!isDevMode && (
+              <p className="mt-3 text-[0.6875rem] text-slate-500">
+                สิทธิ์ใหม่มีผลเมื่อเข้าสู่ระบบหรือได้ ID token ใหม่; token เดิมอาจใช้ได้จนหมดอายุ
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={savingUserRoles}
                 onClick={() => setUserRoleModal(null)}
                 className="px-4 py-2 rounded-full border text-xs font-bold text-slate-700 hover:bg-slate-50"
                 style={{ borderColor: C.border }}
               >
-                ปิด
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={savingUserRoles}
+                onClick={handleSaveUserRoles}
+                className="px-4 py-2 rounded-full text-xs font-bold text-white disabled:opacity-50"
+                style={{ background: C.tealDark }}
+              >
+                {savingUserRoles ? "กำลังบันทึก..." : "บันทึกบทบาท"}
               </button>
             </div>
           </div>

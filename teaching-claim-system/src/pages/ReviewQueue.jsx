@@ -839,7 +839,7 @@ export default function ReviewQueue({
             <thead>
               <tr style={{ background: "#F6F9FB", color: C.sub }}>
                 <th className="px-3 py-4 font-semibold text-left">รหัสคำขอ</th>
-                <th className="px-3 py-4 font-semibold text-left">ผู้ยื่น & บทบาท</th>
+                <th className="px-3 py-4 font-semibold text-left">ผู้ยื่น</th>
                 <th className="px-3 py-4 font-semibold text-left">รายวิชา</th>
                 <th className="px-3 py-4 font-semibold text-left">ผลตรวจสอบความถูกต้อง</th>
                 <th className="px-3 py-4 font-semibold text-left">ยื่นเมื่อ / รอมาแล้ว</th>

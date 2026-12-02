@@ -280,7 +280,7 @@ export default function AdminOverview({
         className="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-8 items-start"
       >
         {/* ===== รอนานที่สุด ===== */}
-        <div className="min-w-0 lg:col-span-3">
+        <div className="min-w-0 space-y-6 lg:col-span-3">
           <div className="flex items-end justify-between mb-3">
             <div>
               <h3 className="font-bold" style={{ color: C.ink }}>
@@ -362,6 +362,68 @@ export default function AdminOverview({
               </div>
             )}
           </SectionCard>
+
+          {/* ===== กิจกรรมล่าสุด ===== */}
+          {canSeeAudit && (
+            <div className="min-w-0">
+              <div className="flex items-end justify-between mb-3">
+                <h3 className="font-bold" style={{ color: C.ink }}>
+                  กิจกรรมล่าสุด
+                </h3>
+                <button
+                  type="button"
+                  onClick={goAuditLog}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-full text-sm font-semibold whitespace-nowrap shrink-0 transition-colors hover:bg-[#E8F0FA]"
+                  style={{ color: C.tealDark }}
+                >
+                  ดูทั้งหมด
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+
+              <SectionCard hoverable={false} className="p-5">
+                {activity.length > 0 ? (
+                  <ol className="relative">
+                    {activity.map((log, i) => {
+                      const meta = getAuditMeta(log.action, log.comment);
+                      const to = STATUS_STYLE[log.to_status || log.toStatus];
+
+                      return (
+                        <li key={log.id || i} className="flex gap-3 pb-4 last:pb-0">
+                          <span className="flex flex-col items-center">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0"
+                              style={{ background: to?.fg || C.teal }}
+                            />
+                            {i < activity.length - 1 && (
+                              <span className="w-px flex-1 mt-1" style={{ background: C.border }} />
+                            )}
+                          </span>
+
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm" style={{ color: C.ink }}>
+                              <b>{log.actor_name || log.actorName || "ระบบ"}</b> {meta.label}
+                            </span>
+                            <span className="flex flex-wrap items-center gap-1.5 text-xs mt-0.5" style={{ color: C.sub }}>
+                              {ROLE_META[log.actor_role || log.actorRole] && (
+                                <RoleBadge roleKey={log.actor_role || log.actorRole} />
+                              )}
+                              {shortDateTime(log.created_at || log.createdAt)}
+                            </span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : (
+                  <p className="text-sm text-center py-6" style={{ color: C.sub }}>
+                    <History size={22} className="mx-auto mb-2 opacity-60" />
+                    ยังไม่มีกิจกรรม
+                  </p>
+                )}
+              </SectionCard>
+            </div>
+          )}
         </div>
 
         <div className="min-w-0 space-y-6 lg:col-span-2">
@@ -439,67 +501,6 @@ export default function AdminOverview({
             </div>
           </SectionCard>
 
-          {/* ===== กิจกรรมล่าสุด ===== */}
-        {canSeeAudit && (
-          <div className="min-w-0">
-            <div className="flex items-end justify-between mb-3">
-              <h3 className="font-bold" style={{ color: C.ink }}>
-                กิจกรรมล่าสุด
-              </h3>
-              <button
-                type="button"
-                onClick={goAuditLog}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-full text-sm font-semibold whitespace-nowrap shrink-0 transition-colors hover:bg-[#E8F0FA]"
-                style={{ color: C.tealDark }}
-              >
-                ดูทั้งหมด
-                <ArrowRight size={15} />
-              </button>
-            </div>
-
-            <SectionCard hoverable={false} className="p-5">
-              {activity.length > 0 ? (
-                <ol className="relative">
-                  {activity.map((log, i) => {
-                    const meta = getAuditMeta(log.action, log.comment);
-                    const to = STATUS_STYLE[log.to_status || log.toStatus];
-
-                    return (
-                      <li key={log.id || i} className="flex gap-3 pb-4 last:pb-0">
-                        <span className="flex flex-col items-center">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0"
-                            style={{ background: to?.fg || C.teal }}
-                          />
-                          {i < activity.length - 1 && (
-                            <span className="w-px flex-1 mt-1" style={{ background: C.border }} />
-                          )}
-                        </span>
-
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm" style={{ color: C.ink }}>
-                            <b>{log.actor_name || log.actorName || "ระบบ"}</b> {meta.label}
-                          </span>
-                          <span className="flex flex-wrap items-center gap-1.5 text-xs mt-0.5" style={{ color: C.sub }}>
-                            {ROLE_META[log.actor_role || log.actorRole] && (
-                              <RoleBadge roleKey={log.actor_role || log.actorRole} />
-                            )}
-                            {shortDateTime(log.created_at || log.createdAt)}
-                          </span>
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ol>
-              ) : (
-                <p className="text-sm text-center py-6" style={{ color: C.sub }}>
-                  <History size={22} className="mx-auto mb-2 opacity-60" />
-                  ยังไม่มีกิจกรรม
-                </p>
-              )}
-            </SectionCard>
-          </div>
-        )}
         </div>
       </div>
 

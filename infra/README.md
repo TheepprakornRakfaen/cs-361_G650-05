@@ -12,8 +12,8 @@
 
 | Stack | ไฟล์ | สร้างอะไร |
 |---|---|---|
-| `cs361-net-test` | `network.yaml` | VPC, subnet 3 ก้อน (Lambda 1 + DB 2), route table (ไม่มีทางออกอินเทอร์เน็ต), S3 Gateway endpoint, Security Group, RDS PostgreSQL (Single-AZ), S3 bucket เก็บไฟล์หลักฐาน (private) |
-| `cs361-backend-test` | `backend.yaml` | Cognito (User Pool, App client, กลุ่ม TEACHER/TA/REVIEWER/APPROVER/ADMIN), Lambda 7 ตัว + Lambda รัน migration, API Gateway (REST, stage `v2`, Cognito authorizer, CORS) |
+| `cs361-net-test` | `network.yaml` | VPC, subnet 3 ก้อน (Lambda 1 + DB 2), route table (ไม่มีทางออกอินเทอร์เน็ต), S3 Gateway และ Cognito interface endpoints, Security Group, RDS PostgreSQL (Single-AZ), S3 bucket เก็บไฟล์หลักฐาน (private) |
+| `cs361-backend-test` | `backend.yaml` | Cognito (User Pool, App client, กลุ่ม TEACHER/TA/REVIEWER/APPROVER/ADMIN), Lambda 7 ตัว + Lambda รัน migration, role แยกให้ Lambda Admin, API Gateway (REST, stage `v2`, Cognito authorizer, CORS) |
 
 ลำดับสำคัญ: **network ต้องสร้างก่อน backend** เพราะ backend ดึงค่า (subnet, security group, endpoint ของ RDS, ชื่อ bucket)
 จาก Output ของ network ผ่าน `Fn::ImportValue`
@@ -45,6 +45,10 @@ infra/
 - AWS CLI v2, Node.js และ npm, git
   (ใน **AWS CloudShell** มีให้ครบ ปกติเปิดได้จากไอคอน `>_` บนแถบของ Console)
 - ไฟล์ใน repo ต้องถูก commit และ push แล้ว
+- สิทธิ์ IAM สำหรับสร้างและส่งต่อ role ของ Lambda Admin (`CreateRole`/`PassRole`) และสร้าง interface VPC endpoint ของ Cognito; หาก Learner Lab ปฏิเสธสิทธิ์ ต้องให้ผู้ดูแลบัญชีเพิ่มสิทธิ์ก่อน deploy
+
+> Lambda Admin ใช้ IAM role แยกที่ให้สิทธิ์จัดการบัญชีผู้ใช้และ role groups ใน Cognito เฉพาะ User Pool นี้ ส่วน Lambda อื่นยังใช้ `LabRole` เดิม
+> Cognito interface endpoint มีค่าใช้จ่ายตามชั่วโมงและปริมาณข้อมูลของ AWS PrivateLink
 
 ## 4. วิธี deploy ทีละขั้น (ผ่าน CloudShell)
 
@@ -143,8 +147,8 @@ bash infra/deploy_script/destroy.sh --artifacts  # ลบ bucket พัก zip �
 
 ## 8. ข้อจำกัดที่ต้องรู้
 
-- **IAM:** Learner Lab สร้าง IAM role ใหม่ไม่ได้ ทุก Lambda จึงใช้ `LabRole` ที่มีอยู่แล้ว (สคริปต์หา ARN ให้เอง)
-  ดังนั้น role/policy ไม่อยู่ใน IaC
+- **IAM:** Lambda Admin ใช้ role แยกที่ template สร้างเพื่อจัดการบัญชี Cognito (สร้าง/แก้ชื่อ/เปิด-ปิด/ส่งคำเชิญใหม่) และ role groups โดยจำกัด resource ไว้เฉพาะ User Pool นี้; Lambda ตัวอื่นยังใช้ `LabRole`
+  Learner Lab อาจปฏิเสธการสร้าง role/policy ต้องให้ผู้ดูแลบัญชีเพิ่มสิทธิ์ก่อน deploy
 - **Credentials ชั่วคราว:** อยู่ได้ประมาณ 4 ชั่วโมง ต้อง Start Lab ใหม่แล้วตั้งค่าใหม่
   จึงยัง deploy อัตโนมัติจาก GitHub Actions แบบถาวรไม่ได้ (ต้องอัปเดต secret ทุก session)
 - **Amplify:** ไม่อยู่ใน IaC ต้องใส่ `VITE_*` ด้วยมือหลัง deploy

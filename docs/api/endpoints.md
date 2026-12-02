@@ -129,6 +129,61 @@ Body `{ "id": "uuid" }` → **200** `{ "id": "uuid", "message": "ลบแบบ
 
 ---
 
+## GET /api/admin/users
+Lambda: `ClaimAdminMasterData` · เฉพาะ ADMIN
+
+คืนบัญชีทั้งหมดใน Cognito พร้อม role groups, สถานะบัญชี และจำนวน section ที่ซิงก์แล้ว บัญชีที่ยังไม่เคยเข้าสู่ระบบจะมี `synced: false` และยังมอบหมาย section ไม่ได้
+
+**200** `{ "count": 1, "users": [{ "user_id": "cognito-sub", "username": "name@example.com", "email": "name@example.com", "name": "ชื่อ", "cognito_roles": ["TEACHER"], "enabled": true, "user_status": "CONFIRMED", "synced": true, "staff_roles": ["INSTRUCTOR"], "section_count": 1 }] }`
+
+## POST /api/admin/users
+Lambda: `ClaimAdminMasterData` · เฉพาะ ADMIN
+
+สร้างบัญชี Cognito โดยส่งอีเมลคำเชิญและรหัสผ่านชั่วคราว; ผู้ใช้ต้องเปลี่ยนรหัสผ่านเมื่อเข้าใช้ครั้งแรก และต้องเลือกอย่างน้อยหนึ่ง role
+แถวใน `app_user` จะถูกสร้างเมื่อผู้ใช้เข้าสู่ระบบครั้งแรก จึงยังมอบหมาย section ให้บัญชีใหม่ก่อน login ไม่ได้
+
+```json
+{ "email": "teacher@example.com", "name": "ชื่อผู้ใช้", "roles": ["TEACHER"] }
+```
+
+**201** `{ "user_id": "cognito-sub", "email": "teacher@example.com", "name": "ชื่อผู้ใช้", "roles": ["TEACHER"], "invitation_sent": true }` · **400** ข้อมูลไม่ถูกต้อง · **409** อีเมลซ้ำ · **502** สร้างบัญชีแล้วแต่ส่งคำเชิญ/กำหนด role ไม่สำเร็จ (ตรวจ `account_created` และ `user_id` ใน response)
+
+## PATCH /api/admin/users/{user_id}
+Lambda: `ClaimAdminMasterData` · เฉพาะ ADMIN
+
+แก้เฉพาะชื่อที่แสดงใน Cognito และซิงก์ลง `app_user` ถ้ามี; อีเมลและรหัสผ่านแก้จากหน้านี้ไม่ได้
+
+Body `{ "name": "ชื่อใหม่" }` → **200** `{ "user_id": "cognito-sub", "name": "ชื่อใหม่" }` · **502** อัปเดต Cognito สำเร็จแต่ซิงก์ฐานข้อมูลไม่สำเร็จ
+
+## PUT /api/admin/users/{user_id}/status
+Lambda: `ClaimAdminMasterData` · เฉพาะ ADMIN
+
+เปิด/ปิดบัญชีโดยไม่ลบประวัติ; ปิดบัญชี ADMIN คนสุดท้ายไม่ได้
+
+Body `{ "enabled": false }` → **200** `{ "user_id": "cognito-sub", "enabled": false }` · **409** จะปิด ADMIN คนสุดท้าย
+
+## POST /api/admin/users/{user_id}/invitation
+Lambda: `ClaimAdminMasterData` · เฉพาะ ADMIN
+
+ส่งคำเชิญและรหัสผ่านชั่วคราวใหม่ให้บัญชีที่ยังอยู่ในสถานะ `FORCE_CHANGE_PASSWORD`
+
+**200** `{ "user_id": "cognito-sub", "invitation_sent": true }`
+
+## PUT /api/admin/users/{user_id}/roles
+Lambda: `ClaimAdminMasterData` · เฉพาะ ADMIN
+
+แทนที่ role groups ที่ระบบจัดการของผู้ใช้ (สิทธิ์ที่ไม่ใช่ role ของระบบจะคงเดิม) ใช้ได้กับทุกบัญชีใน Cognito แม้ยังไม่เคยเข้าสู่ระบบ
+
+```json
+{ "roles": ["TEACHER", "TA", "REVIEWER", "APPROVER", "ADMIN"] }
+```
+
+ส่ง `roles: []` เพื่อลบบทบาทระบบทั้งหมดได้ แต่จะลบ `ADMIN` คนสุดท้ายไม่ได้
+
+**200** `{ "user_id": "cognito-sub", "roles": ["TEACHER"] }` · **400** รูปแบบ user ID/บทบาทไม่ถูกต้อง · **403** ไม่ใช่ ADMIN · **404** ไม่พบผู้ใช้ · **409** จะทำให้ไม่มี ADMIN เหลือ · **502** Cognito ใช้งานไม่ได้หรือ Lambda ขาดสิทธิ์/การเชื่อมต่อ
+
+---
+
 ## POST /api/claims/{id}/pass | return | approve | reject
 Lambda: `ClaimReview`
 

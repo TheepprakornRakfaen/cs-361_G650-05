@@ -63,7 +63,8 @@ stack_output() {
 echo "==> ตรวจ credentials"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)" \
   || { echo "credentials ใช้ไม่ได้/หมดอายุ (Learner Lab อยู่ได้ประมาณ 4 ชม.)"; exit 1; }
-# Learner Lab สร้าง IAM role ใหม่ไม่ได้ จึงใช้ LabRole ที่มีอยู่แล้วเป็นสิทธิ์ของทุก Lambda
+# Lambda ส่วนใหญ่ใช้ LabRole; backend.yaml สร้าง role แยกที่จำกัดสิทธิ์ Cognito ให้ Lambda Admin
+# Learner Lab อาจไม่อนุญาตให้ CloudFormation สร้าง role ใหม่ ต้องให้ผู้ดูแลบัญชีเพิ่มสิทธิ์ก่อน
 # LAB_ROLE_ARN="$(aws iam get-role --role-name LabRole --query Role.Arn --output text)"
 LAB_ROLE_ARN="arn:aws:iam::${ACCOUNT}:role/LabRole"
 echo "    account=$ACCOUNT region=$AWS_DEFAULT_REGION"
@@ -106,10 +107,10 @@ aws cloudformation package \
   --output-template-file "$ROOT/build/packaged-backend.yaml" >/dev/null
 
 # --capabilities CAPABILITY_AUTO_EXPAND  จำเป็นเพราะ template ใช้ SAM transform (ขยายเป็น resource จริงตอน deploy)
-# --capabilities CAPABILITY_IAM          ใส่กันไว้ ไม่มีผลถ้า template ไม่สร้าง IAM resource
+# --capabilities CAPABILITY_IAM          อนุญาตให้สร้าง role แยกสำหรับ Lambda Admin
 # --parameter-overrides                  ส่งค่าให้พารามิเตอร์ของ backend.yaml
 #     NetworkStackName  ให้ backend รู้ว่าจะ import ค่า (subnet, SG, RDS, bucket) จาก stack ไหน
-#     LabRoleArn        สิทธิ์ของ Lambda
+#     LabRoleArn        สิทธิ์ของ Lambda ส่วนใหญ่ (Lambda Admin ใช้ role แยก)
 echo "==> deploy backend stack: $BACKEND_STACK"
 aws cloudformation deploy \
   --stack-name "$BACKEND_STACK" \

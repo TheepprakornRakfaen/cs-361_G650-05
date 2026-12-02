@@ -5,6 +5,7 @@
   "type": "module",
   "main": "index.mjs",
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.800.0",
     "pg": "^8.13.0"
   }
 }

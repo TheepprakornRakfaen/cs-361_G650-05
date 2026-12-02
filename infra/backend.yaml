@@ -50,9 +50,8 @@ Parameters:
 
   LabRoleArn:
     Type: String
-    # AWS Learner Lab สร้าง IAM role ใหม่ไม่ได้ ต้องใช้ LabRole ที่มีอยู่แล้ว
-    # หา ARN ด้วย: aws iam get-role --role-name LabRole --query Role.Arn --output text
-    Description: ARN ของ LabRole (ใช้เป็น execution role ของทุก Lambda)
+    # Lambda ส่วนใหญ่ใช้ LabRole; ClaimAdminMasterData ใช้ role แยกที่ template สร้าง
+    Description: ARN ของ LabRole ที่ใช้เป็น execution role ของ Lambda ส่วนใหญ่
 
   DbName:
     Type: String
@@ -178,6 +177,37 @@ Resources:
   GroupAdmin:
     Type: AWS::Cognito::UserPoolGroup
     Properties: { UserPoolId: !Ref UserPool, GroupName: ADMIN }
+
+  ClaimAdminMasterDataRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+      Policies:
+        - PolicyName: CognitoRoleManagement
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - cognito-idp:AdminCreateUser
+                  - cognito-idp:AdminDeleteUser
+                  - cognito-idp:AdminDisableUser
+                  - cognito-idp:AdminEnableUser
+                  - cognito-idp:AdminAddUserToGroup
+                  - cognito-idp:AdminListGroupsForUser
+                  - cognito-idp:AdminRemoveUserFromGroup
+                  - cognito-idp:AdminUpdateUserAttributes
+                  - cognito-idp:ListUsers
+                  - cognito-idp:ListUsersInGroup
+                Resource: !GetAtt UserPool.Arn
 
   # ===================================================================
   # 2) API Gateway (REST)
@@ -353,9 +383,12 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${FunctionPrefix}ClaimAdminMasterData"
-      Role: !Ref LabRoleArn          # ใช้ LabRole แทนการสร้าง IAM role ใหม่ (Globals ไม่รองรับ Role)
+      Role: !GetAtt ClaimAdminMasterDataRole.Arn
       CodeUri: ../build/ClaimAdminMasterData
-      Description: ADMIN - section, ผู้สอน (section_staff), รายชื่อผู้ใช้
+      Description: ADMIN - section, ผู้สอน, รายชื่อผู้ใช้ และ Cognito roles
+      Environment:
+        Variables:
+          COGNITO_USER_POOL_ID: !Ref UserPool
       Events:
         Admin:
           Type: Api

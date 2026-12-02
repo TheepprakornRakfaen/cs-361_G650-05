@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { C } from "../theme";
-import { canAccessView, canDecideClaims } from "../data/roles";
+import { canAccessView, getQueueLabel } from "../data/roles";
 
 export const NAV_ITEMS = [
   { id: "home", label: "หน้าแรก", icon: Home },
@@ -138,7 +138,7 @@ export default function Sidebar({
           </div>
 
           {/* เมนูหลัก */}
-          <nav className="px-4 mt-2 flex flex-col gap-1.5">
+          <nav className="px-4 mt-2 flex flex-col gap-1 md:gap-1.5">
             {NAV_ITEMS.filter(
               (item) =>
                 // ยังไม่ล็อกอินเห็นเมนูทั่วไป (มีแม่กุญแจ) แต่ไม่เห็นเมนูเฉพาะบทบาท
@@ -163,7 +163,7 @@ export default function Sidebar({
                   }
                   className={`
                     flex items-center gap-3
-                    px-4 py-3
+                    px-3 py-2.5 md:px-4 md:py-3
                     rounded-2xl
                     text-[0.9375rem]
                     font-semibold
@@ -200,12 +200,7 @@ export default function Sidebar({
                         : ""
                     }
                   >
-                    {
-                      // ผู้ดูแลระบบดูได้อย่างเดียว ไม่มีสิทธิ์ตัดสิน → ป้ายเมนูไม่ควรบอกว่า "ตรวจสอบ/อนุมัติ"
-                      item.id === "review" && !canDecideClaims(user)
-                        ? "คำขอทั้งหมด"
-                        : item.label
-                    }
+                    {item.id === "review" ? getQueueLabel(user) : item.label}
                   </span>
 
                   {/* แม่กุญแจ = ต้องเข้าสู่ระบบก่อน */}

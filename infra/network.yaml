@@ -192,6 +192,35 @@ Resources:
       Tags:
         - { Key: Name, Value: !Sub "${Prefix}-lambda-sg" }
 
+  CognitoEndpointSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTPS access to Cognito interface endpoint from Lambda only
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${Prefix}-cognito-endpoint-sg" }
+
+  CognitoEndpointIngressFromLambda:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref CognitoEndpointSg
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      SourceSecurityGroupId: !Ref LambdaSg
+
+  CognitoIdpEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.cognito-idp"
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - !Ref SubnetLambda
+      SecurityGroupIds:
+        - !Ref CognitoEndpointSg
+
   RdsIngressFromLambda:
     Type: AWS::EC2::SecurityGroupIngress     # กฎ inbound แยกเป็น resource ของตัวเอง
     Properties:
