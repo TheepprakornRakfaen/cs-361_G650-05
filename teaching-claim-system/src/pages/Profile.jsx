@@ -29,6 +29,7 @@ import Select from "../components/Select";
 import { getInitial } from "../data/users";
 import { FACULTIES, getDepartments } from "../data/faculties";
 import {
+  getEditableProfileFields,
   saveProfileEdits,
   applyProfileEdits,
   validateProfile,
@@ -100,6 +101,7 @@ export default function Profile({
   user,
   courses = [],
   claims = [],
+  termLabel = "",
   onLogin,
   onOpenClaims,
   onUserUpdate,
@@ -155,7 +157,7 @@ export default function Profile({
   const handleSaveProfile = (event) => {
     event.preventDefault();
 
-    const errors = validateProfile(form);
+    const errors = validateProfile(form, user);
     setFormErrors(errors);
 
     if (Object.keys(errors).length > 0) {
@@ -167,7 +169,7 @@ export default function Profile({
     }
 
     try {
-      saveProfileEdits(user.username, form);
+      saveProfileEdits(user.username, form, user);
       onUserUpdate?.(applyProfileEdits(user));
       setEditing(false);
       setSaveMessage({
@@ -278,6 +280,11 @@ export default function Profile({
       console.error("Cannot remove profile image:", error);
     }
   };
+
+  const editableFields = useMemo(
+    () => new Set(getEditableProfileFields(user)),
+    [user]
+  );
 
   const counts = useMemo(() => {
     const result = {
@@ -549,6 +556,41 @@ export default function Profile({
             >
               {PROFILE_FIELDS.map(
                 ({ key, label, required, inputMode, placeholder, select }) => {
+                  const isEditable = editableFields.has(key);
+
+                  // อาจารย์และ TA แก้ไขรหัส/คณะ/สาขา/ข้อมูลธนาคารเองไม่ได้ — แสดงแบบอ่านอย่างเดียว
+                  if (!isEditable) {
+                    const readOnlyValue =
+                      key === "bankAccount"
+                        ? maskBankAccount(user[key])
+                        : user[key];
+                    return (
+                      <div key={key}>
+                        <span
+                          className="text-xs font-semibold"
+                          style={{ color: C.sub }}
+                        >
+                          {label}
+                        </span>
+                        <p
+                          className="mt-1 rounded-xl px-3 py-2 text-sm break-words"
+                          style={{
+                            background: "#F1F4F7",
+                            color: C.sub,
+                          }}
+                        >
+                          {readOnlyValue || "-"}
+                        </p>
+                        <span
+                          className="block text-[0.6875rem] mt-1"
+                          style={{ color: C.sub }}
+                        >
+                          สงวนสิทธิ์แก้ไขเฉพาะผู้ดูแลระบบ
+                        </span>
+                      </div>
+                    );
+                  }
+
                   // คณะ / สาขา ใช้ dropdown — สาขามีเฉพาะของคณะที่เลือก
                   const options =
                     key === "faculty"
@@ -838,7 +880,16 @@ export default function Profile({
                 className="font-bold"
                 style={{ color: C.ink }}
               >
-                รายวิชาที่สอน ภาคการศึกษา 1/2569
+                {(() => {
+                  const courseTerm = courses.find(
+                    (course) => course?.term_label || course?.termLabel,
+                  );
+                  const displayTerm =
+                    courseTerm?.term_label || courseTerm?.termLabel || termLabel;
+                  return displayTerm
+                    ? `รายวิชาที่สอน ภาคการศึกษา ${displayTerm}`
+                    : "รายวิชาที่สอน";
+                })()}
               </h3>
 
               <span

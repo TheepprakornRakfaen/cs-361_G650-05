@@ -1771,6 +1771,7 @@ export default function App() {
             user={currentUser}
             courses={courses}
             claims={claims}
+            termLabel={currentTermLabel}
             onLogin={() => setView("login")}
             onOpenClaims={canAccessView(currentUser, "myclaims") ? openMyClaims : undefined}
             onUserUpdate={setCurrentUser}

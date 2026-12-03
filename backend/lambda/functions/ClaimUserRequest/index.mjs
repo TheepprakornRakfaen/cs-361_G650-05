@@ -663,6 +663,9 @@ async function queryClaims(cognitoSub, opts) {
       ON t.id = s.term_id
     JOIN claim_period p
       ON p.id = c.period_id
+    LEFT JOIN section_staff ss
+      ON ss.section_id = c.section_id
+     AND ss.user_id = c.claimant_id
   `;
 
   const whereSql = `WHERE ${where.join(" AND ")}`;
@@ -691,7 +694,11 @@ async function queryClaims(cognitoSub, opts) {
     `SELECT
        c.id,
        u.name AS claimant_name,
+       ss.role AS claimant_role,
        c.status,
+       c.type_id,
+       ct.code AS type_code,
+       ct.name AS compensation_type,
        COALESCE(d.dates, '[]') AS date,
        c.hour::float AS hour,
        ct.hourly_rate::float AS rate,

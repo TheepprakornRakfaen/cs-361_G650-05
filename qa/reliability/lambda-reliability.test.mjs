@@ -147,6 +147,7 @@ test("ClaimUserRequest createClaim: audit_log พังกลาง transaction 
             period_term: 1,
             period_open: true,
             staff_role: "INSTRUCTOR",
+            section_in_period: true,
             remaining_hour: 10,
             date_in_term: true,
             type_id: 1,
@@ -190,6 +191,7 @@ test("ClaimUserRequest createClaim: โควตาชั่วโมงไม�
             period_term: 1,
             period_open: true,
             staff_role: "INSTRUCTOR",
+            section_in_period: true,
             remaining_hour: 5,
             date_in_term: true,
             type_id: 1,
@@ -300,6 +302,7 @@ test("Request ซ้ำ: วันสอนซ้ำ (createClaim) / resend ซ�
         period_term: 1,
         period_open: true,
         staff_role: "INSTRUCTOR",
+        section_in_period: true,
         remaining_hour: 20,
         date_in_term: true,
         type_id: 1,
@@ -325,7 +328,7 @@ test("Request ซ้ำ: วันสอนซ้ำ (createClaim) / resend ซ�
         return {
           rows: [{
             section_term: 1, period_term: 1, period_open: true,
-            staff_role: "INSTRUCTOR", remaining_hour: 20, date_in_term: true, type_id: 1, dup_dates: null,
+            staff_role: "INSTRUCTOR", section_in_period: true, remaining_hour: 20, date_in_term: true, type_id: 1, dup_dates: null,
           }],
         };
       }

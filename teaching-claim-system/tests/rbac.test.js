@@ -16,6 +16,13 @@ import {
   maskBankAccount,
   maskEmail,
 } from "../src/data/roles.js";
+import {
+  CLAIMANT_RESTRICTED_FIELDS,
+  getEditableProfileFields,
+  saveProfileEdits,
+  applyProfileEdits,
+  validateProfile,
+} from "../src/data/profile.js";
 
 const userOf = (...roles) => ({ roles, primaryRole: roles[0] });
 const TEACHER = userOf(ROLE.TEACHER);
@@ -92,4 +99,65 @@ test("ข้อมูลการเงิน/ติดต่อถูกปิ�
   assert.doesNotMatch(maskBankAccount("1234567890"), /123456/);
   const email = maskEmail("somchai@example.com");
   assert.notEqual(email, "somchai@example.com");
+});
+
+test("อาจารย์และ TA แก้ไขข้อมูลส่วนตัวทางการและการเงินเองไม่ได้", () => {
+  for (const user of [TEACHER, TA]) {
+    const editable = getEditableProfileFields(user);
+    assert.deepEqual(editable, ["name", "phone"]);
+    for (const restricted of CLAIMANT_RESTRICTED_FIELDS) {
+      assert.equal(editable.includes(restricted), false, restricted);
+    }
+  }
+  assert.equal(getEditableProfileFields(ADMIN).includes("bankAccount"), true);
+
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  try {
+    const taUser = {
+      username: "ta01",
+      roles: [ROLE.TA],
+      primaryRole: ROLE.TA,
+      name: "ผู้ช่วยสอน เดิม",
+      staffId: "6509610001",
+      faculty: "คณะวิทยาศาสตร์และเทคโนโลยี",
+      department: "สาขาวิชาวิทยาการคอมพิวเตอร์",
+      phone: "0811111111",
+      bankName: "ธนาคารกรุงไทย",
+      bankAccount: "1234567890",
+    };
+    const saved = saveProfileEdits(
+      taUser.username,
+      {
+        name: "ผู้ช่วยสอน ใหม่",
+        phone: "0899999999",
+        staffId: "HACK999",
+        faculty: "คณะอื่น",
+        department: "สาขาอื่น",
+        bankName: "ธนาคารอื่น",
+        bankAccount: "9999999999",
+      },
+      taUser,
+    );
+    assert.deepEqual(Object.keys(saved), ["name", "phone"]);
+
+    const merged = applyProfileEdits(taUser);
+    assert.equal(merged.name, "ผู้ช่วยสอน ใหม่");
+    assert.equal(merged.phone, "0899999999");
+    assert.equal(merged.staffId, "6509610001");
+    assert.equal(merged.bankAccount, "1234567890");
+
+    const errs = validateProfile(
+      { name: "ผู้ช่วยสอน ใหม่", phone: "0899999999", bankAccount: "bad" },
+      taUser,
+    );
+    assert.deepEqual(errs, {});
+  } finally {
+    globalThis.localStorage = prevStorage;
+  }
 });

@@ -742,6 +742,22 @@ export default function ReviewQueue({
         })}
       </div>
 
+      {/* Error Banner */}
+      {(error || (serverMode && serverError)) && (
+        <div
+          className="flex items-center gap-3 px-4 py-3 rounded-2xl text-sm border"
+          style={{
+            background: C.roseSoft,
+            color: C.red,
+            borderColor: "#F3C9C9",
+          }}
+          role="alert"
+        >
+          <AlertTriangle size={17} className="shrink-0" />
+          <span>{serverMode && serverError ? serverError : error}</span>
+        </div>
+      )}
+
       {/* Overdue Warning */}
       {!readOnly && overdueCount > 0 && (
         <div
