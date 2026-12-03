@@ -829,6 +829,10 @@ async function validateClaim(cognitoSub, body, excludeClaimId = null) {
             p.term_id AS period_term,
             (p.status = 1 AND now() BETWEEN p.open_at AND p.close_at) AS period_open,
             ss.role   AS staff_role,
+            -- รอบที่ผูก section ไว้ (claim_period_section) → เบิกได้เฉพาะ section ในรายการ · ไม่มีแถว = ทุก section
+            (NOT EXISTS (SELECT 1 FROM claim_period_section cps WHERE cps.period_id = $2)
+              OR EXISTS (SELECT 1 FROM claim_period_section cps
+                          WHERE cps.period_id = $2 AND cps.section_id = $1)) AS section_in_period,
             (ss.max_hour - ss.hour)::float AS remaining_hour,
             (SELECT bool_and(d BETWEEN t.start_date AND t.end_date)
                FROM unnest($3::date[]) AS d) AS date_in_term,
@@ -879,6 +883,10 @@ async function validateClaim(cognitoSub, body, excludeClaimId = null) {
   if (!chk.period_open)
     return {
       error: respond(400, { message: "รอบนี้ไม่ได้เปิดรับคำร้องอยู่" }),
+    };
+  if (!chk.section_in_period)
+    return {
+      error: respond(400, { message: "รอบนี้ไม่ได้เปิดให้เบิกสำหรับรายวิชา/section นี้" }),
     };
   if (!chk.date_in_term)
     return {

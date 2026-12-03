@@ -2,7 +2,7 @@
 // CS361 - Lookup API (GET อย่างเดียว) : Lambda ตัวเดียว แยกตาม path
 //
 //   GET /api/term                 -> ภาคการศึกษาทั้งหมด (ล่าสุดก่อน)
-//   GET /api/period               -> รอบที่เปิดรับคำร้องอยู่ตอนนี้
+//   GET /api/period               -> รอบที่เปิดรับคำร้องอยู่ตอนนี้ (มี section_ids = section ที่เปิดให้เบิก, [] = ทุก section)
 //       ?term_id=1                   กรองเฉพาะเทอม
 //       ?all=true                    ทุกรอบ ไม่ว่าจะเปิดหรือปิด
 //   GET /api/courses              -> section ที่ผู้ใช้สอน + ชั่วโมงสอนแล้ว / ทั้งหมด / คงเหลือ
@@ -186,6 +186,10 @@ async function getPeriods(termId, all, page) {
             p.close_at,
             p.status,
             (p.status = 1 AND now() BETWEEN p.open_at AND p.close_at) AS is_open_now,
+            -- section ที่เปิดให้เบิกในรอบนี้ · [] = ทุก section ในภาค
+            COALESCE((SELECT array_agg(cps.section_id ORDER BY cps.section_id)
+                        FROM claim_period_section cps
+                       WHERE cps.period_id = p.id), '{}'::int[]) AS section_ids,
             count(*) OVER () AS total_count
        FROM claim_period p
        JOIN academic_term t ON t.id = p.term_id

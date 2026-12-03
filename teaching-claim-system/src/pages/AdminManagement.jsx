@@ -91,6 +91,9 @@ import {
   resendAdminUserInvitation,
   createSection,
   deleteSection,
+  createAdminPeriod,
+  updateAdminPeriod,
+  deleteAdminPeriod,
   getSectionStaff,
   saveSectionStaff,
   removeSectionStaff,
@@ -203,6 +206,15 @@ const THAI_MONTHS = [
   "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
   "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
 ];
+
+// แปลง ISO timestamp → ค่าของ <input type="datetime-local"> (เวลาท้องถิ่น YYYY-MM-DDTHH:mm)
+function toLocalDateTimeInput(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 export default function AdminManagement({ user, claims = [], onReload, terms: appTerms = [] }) {
   const [activeTab, setActiveTab] = useState("overview"); // overview | compTypes | masterData | rules | users | dataExchange
@@ -542,8 +554,57 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
    */
   const [dbPeriods, setDbPeriods] = useState(null);
   const [dbPeriodsTotal, setDbPeriodsTotal] = useState(0);
+  const [periodsVersion, setPeriodsVersion] = useState(0);
+  const reloadDbPeriods = () => setPeriodsVersion((v) => v + 1);
   const [periodPage, setPeriodPage] = useState(1);
   const [periodTermFilter, setPeriodTermFilter] = useState("");
+  const [periodModalOpen, setPeriodModalOpen] = useState(false);
+  const [editingPeriod, setEditingPeriod] = useState(null);
+  const [periodFormData, setPeriodFormData] = useState({
+    term_id: "",
+    month: "",
+    open_at: "",
+    close_at: "",
+    status: 1,
+  });
+  const [savingPeriod, setSavingPeriod] = useState(false);
+  const [periodModalError, setPeriodModalError] = useState("");
+  // section ที่เปิดให้เบิกในรอบ (ว่าง = ทุก section ในภาค)
+  const [periodSectionOptions, setPeriodSectionOptions] = useState([]);
+  const [periodSectionsLoading, setPeriodSectionsLoading] = useState(false);
+  const [periodSectionIds, setPeriodSectionIds] = useState([]);
+  const [periodSectionSearch, setPeriodSectionSearch] = useState("");
+  const [togglingPeriodId, setTogglingPeriodId] = useState(null);
+
+  // โหลด section ของภาคที่เลือกในฟอร์มรอบ (เปิด modal / เปลี่ยนภาค)
+  useEffect(() => {
+    if (!periodModalOpen || !periodFormData.term_id) {
+      setPeriodSectionOptions([]);
+      return undefined;
+    }
+    let active = true;
+    setPeriodSectionsLoading(true);
+    getCourses(periodFormData.term_id, { all: true })
+      .then((data) => {
+        if (!active) return;
+        setPeriodSectionOptions(Array.isArray(data?.courses) ? data.courses : []);
+      })
+      .catch((error) => {
+        console.warn("Load sections for period failed:", error);
+        if (active) setPeriodSectionOptions([]);
+      })
+      .finally(() => {
+        if (active) setPeriodSectionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [periodModalOpen, periodFormData.term_id]);
+
+  const togglePeriodSection = (sectionId) =>
+    setPeriodSectionIds((cur) =>
+      cur.includes(sectionId) ? cur.filter((id) => id !== sectionId) : [...cur, sectionId],
+    );
 
   useEffect(() => {
     let active = true;
@@ -564,11 +625,143 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
     return () => {
       active = false;
     };
-  }, [periodPage, periodTermFilter]);
+  }, [periodPage, periodTermFilter, periodsVersion]);
 
   const togglePeriodTerm = (termId) => {
     setPeriodTermFilter((cur) => (String(cur) === String(termId) ? "" : String(termId)));
     setPeriodPage(1);
+  };
+
+  const openCreatePeriodModal = () => {
+    const defaultTermId = periodTermFilter || (academicTerms[0]?.id ? String(academicTerms[0].id) : "");
+    const nowDate = new Date();
+    const openDefault = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 0, 0);
+    const closeDefault = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 14, 23, 59);
+    setEditingPeriod(null);
+    setPeriodSectionIds([]);
+    setPeriodSectionSearch("");
+    setPeriodFormData({
+      term_id: defaultTermId,
+      month: String(nowDate.getMonth() + 1),
+      open_at: toLocalDateTimeInput(openDefault),
+      close_at: toLocalDateTimeInput(closeDefault),
+      status: 1,
+    });
+    setPeriodModalError("");
+    setPeriodModalOpen(true);
+  };
+
+  const openEditPeriodModal = (period) => {
+    setEditingPeriod(period);
+    setPeriodSectionIds(Array.isArray(period.section_ids) ? period.section_ids.map(Number) : []);
+    setPeriodSectionSearch("");
+    setPeriodFormData({
+      term_id: String(period.term_id ?? ""),
+      month: String(period.month ?? ""),
+      open_at: toLocalDateTimeInput(period.open_at),
+      close_at: toLocalDateTimeInput(period.close_at),
+      status: Number(period.status) === 1 ? 1 : 0,
+    });
+    setPeriodModalError("");
+    setPeriodModalOpen(true);
+  };
+
+  const handleSavePeriod = async (e) => {
+    e.preventDefault();
+    if (savingPeriod) return;
+
+    const openMs = Date.parse(periodFormData.open_at);
+    const closeMs = Date.parse(periodFormData.close_at);
+    if (!Number.isFinite(openMs) || !Number.isFinite(closeMs)) {
+      setPeriodModalError("กรุณาระบุวันเวลาเปิดและปิดรับให้ถูกต้อง");
+      return;
+    }
+    if (openMs >= closeMs) {
+      setPeriodModalError("วันเวลาปิดรับต้องอยู่หลังวันเวลาเปิดรับ");
+      return;
+    }
+
+    setSavingPeriod(true);
+    setPeriodModalError("");
+    try {
+      if (editingPeriod) {
+        await updateAdminPeriod(editingPeriod.id, {
+          open_at: new Date(openMs).toISOString(),
+          close_at: new Date(closeMs).toISOString(),
+          status: Number(periodFormData.status) === 1 ? 1 : 0,
+          section_ids: periodSectionIds,
+        });
+        setMasterMsg({ type: "ok", text: `อัปเดต${editingPeriod.label || "รอบการยื่น"}แล้ว` });
+      } else {
+        const termId = Number(periodFormData.term_id);
+        const month = Number(periodFormData.month);
+        if (!termId || !month) {
+          setPeriodModalError("กรุณาเลือกภาคการศึกษาและเดือนของรอบ");
+          setSavingPeriod(false);
+          return;
+        }
+        await createAdminPeriod({
+          term_id: termId,
+          month,
+          open_at: new Date(openMs).toISOString(),
+          close_at: new Date(closeMs).toISOString(),
+          status: Number(periodFormData.status) === 1 ? 1 : 0,
+          section_ids: periodSectionIds,
+        });
+        setMasterMsg({
+          type: "ok",
+          text: `เพิ่มรอบเดือน${THAI_MONTHS[month - 1] || month} (ภาค ${termLabelOf(termId)}) แล้ว`,
+        });
+        setPeriodPage(1);
+      }
+      setPeriodModalOpen(false);
+      reloadDbPeriods();
+    } catch (error) {
+      setPeriodModalError(error?.data?.message || error?.message || "บันทึกรอบการยื่นไม่สำเร็จ");
+    } finally {
+      setSavingPeriod(false);
+    }
+  };
+
+  const handleTogglePeriodStatus = async (period) => {
+    if (togglingPeriodId) return;
+    const nextStatus = Number(period.status) === 1 ? 0 : 1;
+    setTogglingPeriodId(period.id);
+    try {
+      await updateAdminPeriod(period.id, { status: nextStatus });
+      setMasterMsg({
+        type: "ok",
+        text: `${nextStatus === 1 ? "เปิดใช้งาน" : "ปิดรับ"}${period.label || `รอบเดือน ${period.month}`}แล้ว`,
+      });
+      reloadDbPeriods();
+    } catch (error) {
+      setMasterMsg({
+        type: "error",
+        text: error?.data?.message || error?.message || "เปลี่ยนสถานะรอบไม่สำเร็จ",
+      });
+    } finally {
+      setTogglingPeriodId(null);
+    }
+  };
+
+  const handleDeletePeriod = (period) => {
+    askConfirm({
+      title: "ลบรอบการยื่นเบิก",
+      message: `ยืนยันลบ ${period.label || `รอบเดือน ${period.month}`} ออกจากระบบ? (ลบไม่ได้หากมีคำขอเบิกอ้างถึงแล้ว)`,
+      confirmText: "ยืนยันลบ",
+      onConfirm: async () => {
+        try {
+          await deleteAdminPeriod(period.id);
+          setMasterMsg({ type: "ok", text: `ลบ${period.label || "รอบการยื่น"}แล้ว` });
+          reloadDbPeriods();
+        } catch (error) {
+          setMasterMsg({
+            type: "error",
+            text: error?.data?.message || error?.message || "ลบรอบการยื่นไม่สำเร็จ",
+          });
+        }
+      },
+    });
   };
 
   const today = new Date().toISOString().slice(0, 10);
@@ -950,8 +1143,12 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
     setCsvPreview(null);
     if (dbCourses) reloadDbCourses();
     setCsvError(failures.length ? failures.slice(0, 5).join("\n") + (failures.length > 5 ? `\nและอีก ${failures.length - 5} แถว` : "") : "");
-    setSyncSuccessMsg(`นำเข้าสำเร็จ ${ok} จาก ${csvPreview.rows.length} แถว${dbCourses ? " (บันทึกลงฐานข้อมูล)" : ""}`);
-    setTimeout(() => setSyncSuccessMsg(""), 5000);
+    if (ok > 0) {
+      setSyncSuccessMsg(`นำเข้าสำเร็จ ${ok} จาก ${csvPreview.rows.length} แถว${dbCourses ? " (บันทึกลงฐานข้อมูล)" : ""}`);
+      setTimeout(() => setSyncSuccessMsg(""), 5000);
+    } else {
+      setSyncSuccessMsg("");
+    }
   };
 
   const openUserRoleModal = (userObj) => {
@@ -1799,6 +1996,19 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                 <span>{dbCourses ? "เพิ่ม section ใหม่" : "เพิ่มรายวิชาใหม่"}</span>
               </button>
             )}
+
+            {masterSubTab === "terms" && dbPeriods && (
+              <button
+                type="button"
+                onClick={openCreatePeriodModal}
+                disabled={academicTerms.length === 0}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-bold text-white shadow-sm disabled:opacity-50"
+                style={{ background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})` }}
+              >
+                <Plus size={16} />
+                <span>เพิ่มรอบการยื่น</span>
+              </button>
+            )}
           </div>
 
           {masterMsg && (
@@ -2268,7 +2478,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                   {periodRows.map((p) => (
                     <div key={p.id} className="py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-slate-900">{p.label || `รอบเดือน ${p.month}`}</span>
                           {p.term_label && (
                             <span className="text-xs px-2 py-0.5 rounded-full bg-slate-50 border text-slate-500">
@@ -2286,11 +2496,57 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                           >
                             {p.state === "OPEN" ? "กำลังเปิดรับคำขอ" : p.state === "UPCOMING" ? "ยังไม่เปิด" : "ปิดรับแล้ว"}
                           </span>
+                          {Number(p.status) === 0 && (
+                            <span className="text-[0.6875rem] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                              ปิดใช้งาน (status=0)
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          เปิด: {new Date(p.open_at).toLocaleDateString("th-TH")} — ปิด: {new Date(p.close_at).toLocaleDateString("th-TH")}
+                          เปิด: {new Date(p.open_at).toLocaleString("th-TH")} — ปิด: {new Date(p.close_at).toLocaleString("th-TH")}
                         </p>
+                        {dbPeriods && (
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {Array.isArray(p.section_ids) && p.section_ids.length > 0
+                              ? `เฉพาะ ${p.section_ids.length} section ที่เลือก`
+                              : "ทุก section ในภาค"}
+                          </p>
+                        )}
                       </div>
+
+                      {dbPeriods && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePeriodStatus(p)}
+                            disabled={togglingPeriodId === p.id}
+                            className="px-3 py-1.5 rounded-full border text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"
+                            style={{ borderColor: C.border, color: Number(p.status) === 1 ? C.sub : C.tealDark }}
+                          >
+                            {Number(p.status) === 1 ? "ปิดรอบ" : "เปิดรอบ"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditPeriodModal(p)}
+                            className="p-2 rounded-full border hover:bg-slate-50 text-slate-600"
+                            style={{ borderColor: C.border }}
+                            aria-label={`แก้ไข ${p.label || `รอบเดือน ${p.month}`}`}
+                            title="แก้ไขวันเปิด-ปิด / สถานะ"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePeriod(p)}
+                            className="p-2 rounded-full border hover:bg-rose-50 text-rose-600"
+                            style={{ borderColor: C.border }}
+                            aria-label={`ลบ ${p.label || `รอบเดือน ${p.month}`}`}
+                            title="ลบรอบ"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2426,6 +2682,212 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Modal: เพิ่ม/แก้ไขรอบการยื่นเบิก */}
+      {periodModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-sm">
+         <div className="min-h-full flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-4xl p-6 shadow-2xl">
+            <div className="flex items-center justify-between pb-4 border-b mb-4">
+              <h3 className="font-extrabold text-lg text-slate-900">
+                {editingPeriod ? `แก้ไข${editingPeriod.label || "รอบการยื่น"}` : "เพิ่มรอบการยื่นเบิก"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => !savingPeriod && setPeriodModalOpen(false)}
+                disabled={savingPeriod}
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100 disabled:opacity-40"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePeriod} className="space-y-4 text-sm">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-4">
+              <Field label="ภาคการศึกษา" required>
+                <Select
+                  required
+                  disabled={Boolean(editingPeriod) || savingPeriod}
+                  value={periodFormData.term_id}
+                  onChange={(e) => {
+                    setPeriodFormData({ ...periodFormData, term_id: e.target.value });
+                    setPeriodSectionIds([]);
+                  }}
+                  className="w-full rounded-xl border px-3.5 py-2.5 outline-none disabled:bg-slate-100"
+                  style={{ borderColor: C.border }}
+                >
+                  <option value="" disabled>
+                    เลือกภาคการศึกษา
+                  </option>
+                  {academicTerms.map((t) => (
+                    <option key={t.id} value={String(t.id)}>
+                      ภาค {t.label || `${t.semester}/${t.year}`}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+              <Field label="รอบประจำเดือน" required>
+                <Select
+                  required
+                  disabled={Boolean(editingPeriod) || savingPeriod}
+                  value={periodFormData.month}
+                  onChange={(e) => setPeriodFormData({ ...periodFormData, month: e.target.value })}
+                  className="w-full rounded-xl border px-3.5 py-2.5 outline-none disabled:bg-slate-100"
+                  style={{ borderColor: C.border }}
+                >
+                  <option value="" disabled>
+                    เลือกเดือน
+                  </option>
+                  {THAI_MONTHS.map((name, idx) => (
+                    <option key={idx + 1} value={String(idx + 1)}>
+                      {idx + 1} — {name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+              <Field label="วันเวลาเปิดรับคำขอ" required>
+                <input
+                  type="datetime-local"
+                  required
+                  disabled={savingPeriod}
+                  value={periodFormData.open_at}
+                  onChange={(e) => setPeriodFormData({ ...periodFormData, open_at: e.target.value })}
+                  className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                  style={{ borderColor: C.border }}
+                />
+              </Field>
+
+              <Field label="วันเวลาปิดรับคำขอ" required>
+                <input
+                  type="datetime-local"
+                  required
+                  disabled={savingPeriod}
+                  value={periodFormData.close_at}
+                  onChange={(e) => setPeriodFormData({ ...periodFormData, close_at: e.target.value })}
+                  className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                  style={{ borderColor: C.border }}
+                />
+              </Field>
+
+              <label className="flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer" style={{ borderColor: C.border }}>
+                <input
+                  type="checkbox"
+                  disabled={savingPeriod}
+                  checked={Number(periodFormData.status) === 1}
+                  onChange={(e) => setPeriodFormData({ ...periodFormData, status: e.target.checked ? 1 : 0 })}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold text-slate-900 block">เปิดใช้งานรอบนี้</span>
+                  <span className="text-xs text-slate-500">
+                    ผู้ยื่นจะเห็นและสร้างคำขอในรอบนี้ได้เมื่อเปิดใช้งาน และเวลาปัจจุบันอยู่ระหว่างวันเปิด–ปิด
+                  </span>
+                </span>
+              </label>
+
+              </div>
+                <div>
+              <Field label={`รายวิชา / Section ที่เปิดให้เบิกในรอบนี้ (${periodSectionIds.length ? `เลือก ${periodSectionIds.length}` : "ทั้งหมดในภาค"})`}>
+                <div className="rounded-xl border" style={{ borderColor: C.border }}>
+                  <div className="flex items-center gap-2 px-3 py-2 border-b" style={{ borderColor: C.border }}>
+                    <Search size={14} className="text-slate-400 shrink-0" />
+                    <input
+                      type="text"
+                      value={periodSectionSearch}
+                      disabled={savingPeriod || !periodFormData.term_id}
+                      onChange={(e) => setPeriodSectionSearch(e.target.value)}
+                      placeholder="ค้นหารหัสหรือชื่อวิชา"
+                      className="w-full outline-none text-sm bg-transparent"
+                    />
+                    {periodSectionIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPeriodSectionIds([])}
+                        className="text-xs font-semibold text-slate-500 hover:text-slate-800 shrink-0"
+                      >
+                        ล้าง
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-[45vh] md:max-h-[52vh] overflow-y-auto divide-y">
+                    {!periodFormData.term_id ? (
+                      <p className="px-3 py-3 text-xs text-slate-500">เลือกภาคการศึกษาก่อน</p>
+                    ) : periodSectionsLoading ? (
+                      <p className="px-3 py-3 text-xs text-slate-500">กำลังโหลดรายวิชา...</p>
+                    ) : periodSectionOptions.length === 0 ? (
+                      <p className="px-3 py-3 text-xs text-slate-500">ภาคนี้ยังไม่มี section</p>
+                    ) : (
+                      periodSectionOptions
+                        .filter((c) => {
+                          const q = periodSectionSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return [c.course_code, c.course_name_th, c.course_name_en]
+                            .some((v) => String(v ?? "").toLowerCase().includes(q));
+                        })
+                        .map((c) => (
+                          <label key={c.section_id} className="flex items-start gap-2.5 px-3 py-2 cursor-pointer hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              disabled={savingPeriod}
+                              checked={periodSectionIds.includes(c.section_id)}
+                              onChange={() => togglePeriodSection(c.section_id)}
+                              className="mt-0.5"
+                            />
+                            <span className="text-xs leading-snug">
+                              <span className="font-semibold text-slate-900">
+                                {c.course_code} Sec {c.section_no}
+                              </span>{" "}
+                              <span className="text-slate-600">{c.course_name_th}</span>
+                              <span className="block text-slate-400">
+                                ผู้สอน {Number(c.staff_count) || 0} คน
+                              </span>
+                            </span>
+                          </label>
+                        ))
+                    )}
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500 mt-1.5">
+                  รอบนี้จะแสดงให้เฉพาะอาจารย์/TA ที่สอน section ที่เลือก · ไม่เลือกเลย = เปิดให้ทุก section ในภาค
+                </p>
+              </Field>
+
+              </div>
+              </div>
+
+              {periodModalError && (
+                <p className="text-xs font-semibold px-3 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200">
+                  {periodModalError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-3 pt-4 border-t">
+                <button
+                  type="button"
+                  disabled={savingPeriod}
+                  onClick={() => setPeriodModalOpen(false)}
+                  className="px-4 py-2.5 rounded-full font-semibold border text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  style={{ borderColor: C.border }}
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPeriod}
+                  className="px-6 py-2.5 rounded-full font-bold text-white shadow-sm disabled:opacity-60"
+                  style={{ background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})` }}
+                >
+                  {savingPeriod ? "กำลังบันทึก..." : editingPeriod ? "บันทึกการแก้ไข" : "บันทึกลง DB"}
+                </button>
+              </div>
+            </form>
+          </div>
+         </div>
         </div>
       )}
 

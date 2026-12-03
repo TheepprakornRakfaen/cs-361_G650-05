@@ -68,8 +68,9 @@ export const handler = async (event) => {
     [c.given_name, c.family_name].filter(Boolean).join(" ") ||
     username;
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query("BEGIN");
 
     // ย้าย pool / สร้าง user ใหม่ใน Cognito -> sub เปลี่ยน แต่ username (email) เดิม
@@ -105,10 +106,12 @@ export const handler = async (event) => {
       groups: parseGroups(c["cognito:groups"]),
     });
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
     console.error("DB error:", err.code, err.constraint, err.message);
     return respond(500, { message: "บันทึกข้อมูลผู้ใช้ไม่สำเร็จ" });
   } finally {
-    client.release();
+    client?.release();
   }
 };

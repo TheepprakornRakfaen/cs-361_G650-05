@@ -219,7 +219,22 @@ export default function CreateClaim({
     };
   };
 
-  const normalizedCourses = courses.map(normalizeCourse).filter(Boolean);
+  // รอบที่เลือกผูก section ไว้ → แสดงเฉพาะ section ในรอบนั้น (section_ids ว่าง = ทุก section)
+  const selectedPeriodForCourses = periods.find(
+    (period) => Number(period.id) === Number(selectedPeriodId),
+  );
+  const periodSectionIds = Array.isArray(selectedPeriodForCourses?.section_ids)
+    ? selectedPeriodForCourses.section_ids.map(Number)
+    : [];
+
+  const normalizedCourses = courses
+    .map(normalizeCourse)
+    .filter(Boolean)
+    .filter(
+      (course) =>
+        periodSectionIds.length === 0 ||
+        periodSectionIds.includes(Number(course.sectionId)),
+    );
 
   const firstCourse =
     normalizedCourses.find(
@@ -844,6 +859,28 @@ export default function CreateClaim({
     ];
   }
 
+  async function runSubmission(action) {
+    if (submittingRef.current) return;
+
+    submittingRef.current = true;
+    setSubmitting(true);
+
+    try {
+      await action();
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSaveDraft() {
+    if (normalizedCourses.length === 0) return;
+
+    await runSubmission(() =>
+      onSaveDraft?.({ ...buildPayload(), status: 0 }, buildUploadEntries()),
+    );
+  }
+
   /*
    * ตรวจทุกขั้นอีกรอบก่อนยื่นจริง
    * ถ้ามีข้อผิดพลาด พากลับไปขั้นที่ผิด
@@ -866,16 +903,10 @@ export default function CreateClaim({
       return;
     }
 
-    submittingRef.current = true;
-    setSubmitting(true);
-
-    try {
-      // 1 = ยื่นจริง
-      await onSubmit?.({ ...buildPayload(), status: 1 }, buildUploadEntries());
-    } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
-    }
+    // 1 = ยื่นจริง
+    await runSubmission(() =>
+      onSubmit?.({ ...buildPayload(), status: 1 }, buildUploadEntries()),
+    );
   }
 
   return (
@@ -1039,9 +1070,19 @@ export default function CreateClaim({
                       (period) => Number(period.id) === periodId,
                     );
 
+                    const allowedIds = Array.isArray(selectedPeriod?.section_ids)
+                      ? selectedPeriod.section_ids.map(Number)
+                      : [];
+
                     setForm((current) => ({
                       ...current,
 
+                      // section ที่เลือกไว้ไม่อยู่ในรอบใหม่ → ล้างให้เลือกใหม่
+                      sectionId:
+                        allowedIds.length === 0 ||
+                        allowedIds.includes(Number(current.sectionId))
+                          ? current.sectionId
+                          : "",
                       periodId: periodId ?? "",
                       round: selectedPeriod
                         ? selectedPeriod.label ||
@@ -1877,8 +1918,8 @@ export default function CreateClaim({
             <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 ml-auto">
               <button
                 type="button"
-                // 0 = แบบร่าง
-                onClick={() => onSaveDraft?.({ ...buildPayload(), status: 0 }, buildUploadEntries())}
+                // 0 = แบบร่าง (กันกดซ้ำระหว่างรอ API ด้วย submittingRef)
+                onClick={handleSaveDraft}
                 // ไม่มีวิชาที่ได้รับมอบหมาย = บันทึกร่างไม่ได้เช่นกัน
                 disabled={normalizedCourses.length === 0 || submitting}
                 className="flex items-center gap-2 px-4 sm:px-6 py-2.5 whitespace-nowrap rounded-full text-sm font-semibold border disabled:opacity-40 disabled:cursor-not-allowed"
