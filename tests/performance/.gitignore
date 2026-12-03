@@ -1,0 +1,8 @@
+# Authentication and local configuration
+.env
+.env.*
+*.local.json
+
+# Local raw benchmark results
+results/*
+!results/.gitkeep
