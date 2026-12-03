@@ -148,7 +148,10 @@ export function normalizeClaim(raw) {
 
       date: item.date,
 
-      ...hoursToParts(item.hour),
+      // API ใหม่ส่ง date เป็น [{ date }] ไม่มีชั่วโมงรายวัน → วันเดียวใช้ชั่วโมงรวมของคำขอ
+      ...hoursToParts(
+        item.hour ?? (dateList.length === 1 ? hours : undefined),
+      ),
     })),
 
     hours,

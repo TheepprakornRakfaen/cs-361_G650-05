@@ -812,6 +812,35 @@ export async function devMockRequest(path, options = {}) {
       return { courses: !termId || termId === "3" ? clone(COURSES) : [] };
     }
 
+    // POST /api/admin/sections (เหมือน ClaimAdminMasterData) — เพิ่ม section ในข้อมูลจำลอง
+    case "admin": {
+      requirePermission(user, P.SETTINGS_MANAGE);
+      if (id === "sections" && method === "POST") {
+        const code = String(body?.course_code || "").trim().toUpperCase();
+        const sectionNo = String(body?.section_no || "").trim();
+        if (!code || !body?.course_name_th || !sectionNo || !body?.term_id) {
+          throw error(400, "ข้อมูล section ไม่ครบ");
+        }
+        if (COURSES.some((c) => c.course_code === code && c.section_no === sectionNo)) {
+          throw error(409, "ข้อมูลซ้ำกับที่มีอยู่แล้ว");
+        }
+        const sectionId = Math.max(...COURSES.map((c) => c.section_id)) + 1;
+        COURSES.push({
+          section_id: sectionId,
+          course_code: code,
+          course_name_th: body.course_name_th,
+          course_name_en: body.course_name_en || "",
+          section_no: sectionNo,
+          term_id: Number(body.term_id),
+          role: null,
+          hour: 0,
+          max_hour: 0,
+        });
+        return { section_id: sectionId };
+      }
+      throw error(404, `ไม่มี endpoint จำลองสำหรับ ${path}`);
+    }
+
     case "audit-logs": {
       requirePermission(user, P.AUDIT_VIEW_ALL);
 

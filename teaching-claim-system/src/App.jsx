@@ -565,7 +565,8 @@ export default function App() {
 
   // [V4][61] โหลดรายงานเมื่อเปิดหน้า Report
   useEffect(() => {
-    if (view !== "report" || !currentUser) return;
+    // ไม่มีสิทธิ์ดูรายงาน → ไม่ต้องยิง API (จะถูกพากลับหน้าอื่นอยู่แล้ว)
+    if (view !== "report" || !currentUser || !canAccessView(currentUser, "report")) return;
 
     loadReportClaims();
 

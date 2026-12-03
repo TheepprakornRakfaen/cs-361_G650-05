@@ -221,18 +221,8 @@ export function saveMasterPeriods(periods) {
 export function getImportLogs() {
   try {
     const raw = localStorage.getItem(IMPORT_LOG_KEY);
-    return raw ? JSON.parse(raw) : [
-      {
-        id: "imp-001",
-        source: "TU Registrar API (ระบบทะเบียนกลาง)",
-        recordsCount: 4,
-        type: "COURSES & ASSIGNMENTS",
-        status: "SUCCESS",
-        actor: "ผู้ดูแลระบบ",
-        timestamp: new Date(Date.now() - 5 * DAY).toISOString(),
-        details: "นำเข้าข้อมูลรายวิชา CS101, CS213, CS341, CS361 สำเร็จครบถ้วน",
-      },
-    ];
+    // ไม่มีประวัติจำลอง แสดงเฉพาะการนำเข้า/ส่งออกที่ทำจริงในเบราว์เซอร์นี้
+    return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }

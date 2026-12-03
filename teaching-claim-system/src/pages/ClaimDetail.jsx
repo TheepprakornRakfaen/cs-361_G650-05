@@ -834,6 +834,8 @@ export default function ClaimDetail({
 
         {/* [V3] ปุ่มพิจารณา (แสดงเฉพาะผู้มีสิทธิ์ในสถานะนั้น) */}
         <ReviewActionPanel
+          // เปลี่ยนคำขอแล้วเริ่มใหม่ ไม่ให้ popup ยืนยันของใบเดิมค้างมาใบใหม่
+          key={claim.id}
           actions={actions}
           blockedReason={blockedReason}
           onAction={(action, comment, extra) =>
@@ -900,10 +902,12 @@ export default function ClaimDetail({
                     style={{ color: C.ink }}
                   >
                     {formatThaiDate(session.date)}
-                    <span className="font-normal" style={{ color: C.sub }}>
-                      {" "}
-                      · {formatDuration(sessionMinutes(session))}
-                    </span>
+                    {sessionMinutes(session) > 0 && (
+                      <span className="font-normal" style={{ color: C.sub }}>
+                        {" "}
+                        · {formatDuration(sessionMinutes(session))}
+                      </span>
+                    )}
                   </p>
                 ))}
               </div>
@@ -919,9 +923,10 @@ export default function ClaimDetail({
 
             <p className="font-semibold mt-0.5" style={{ color: C.ink }}>
               {formatDuration(
-                sessions.length > 0
-                  ? sessions.reduce((sum, s) => sum + sessionMinutes(s), 0)
-                  : Number(claim.hours || 0) * 60,
+                // ชั่วโมงรวมจาก backend เชื่อถือได้กว่า (บางวันอาจไม่มีชั่วโมงรายวันมาด้วย)
+                Number(claim.hours) > 0
+                  ? Number(claim.hours) * 60
+                  : sessions.reduce((sum, s) => sum + sessionMinutes(s), 0),
               )}
             </p>
           </div>

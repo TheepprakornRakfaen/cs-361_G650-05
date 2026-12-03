@@ -75,6 +75,8 @@ import {
 } from "../data/roles";
 
 import { MOCK_USERS } from "../data/users";
+import { downloadCsv } from "../utils/csv";
+import { COURSE_CSV_HEADERS, coursesToCsvRows, parseCourseImport } from "../utils/courseCsv";
 import { getDevUser } from "../services/devAuth";
 import {
   getCompensationTypes as fetchCompensationTypes,
@@ -636,6 +638,8 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
   const [syncing, setSyncing] = useState(false);
   const [syncSuccessMsg, setSyncSuccessMsg] = useState("");
   const [csvPreview, setCsvPreview] = useState(null);
+  const [csvError, setCsvError] = useState("");
+  const [importing, setImporting] = useState(false);
 
   // Financial & Budget calculation (FR9)
   const budgetStats = useMemo(() => {
@@ -827,62 +831,127 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
     });
   };
 
-  // Handlers for External Sync (FR10)
-  const handleSyncTU = () => {
+  // Handlers for Data Exchange (FR10) — ส่งออก/นำเข้ารายวิชาเป็น CSV
+  // ภาคตั้งต้นของแถวที่ไม่ระบุภาค = ภาคที่กรองอยู่ หรือภาคล่าสุด
+  const importTerm =
+    academicTerms.find((t) => String(t.id) === String(courseTermFilter)) ||
+    [...academicTerms].sort((a, b) => b.year - a.year || b.semester - a.semester)[0] ||
+    null;
+
+  const handleExportCourses = async () => {
     setSyncing(true);
-    setTimeout(() => {
-      const updatedCourses = getMasterCourses();
-      setCourses(updatedCourses);
-      const newLogs = addImportLog({
-        source: "TU Registrar API (ระบบทะเบียนกลางมหาวิทยาลัย)",
-        recordsCount: updatedCourses.length,
-        type: "COURSES & ASSIGNMENTS",
+    setCsvError("");
+    try {
+      let list;
+      if (dbCourses) {
+        const data = await getCourses(courseTermFilter, { all: true });
+        list = Array.isArray(data?.courses) ? data.courses : [];
+      } else {
+        list = courses.map((c) => ({ ...c, term_label: c.term_label || termLabelOf(c.term_id) }));
+      }
+      const rows = coursesToCsvRows(list);
+      const stamp = new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD ตามเวลาเครื่อง
+      downloadCsv(`courses-${stamp}.csv`, COURSE_CSV_HEADERS, rows);
+      setImportLogs(addImportLog({
+        source: dbCourses ? "ส่งออกจากฐานข้อมูล (CSV)" : "ส่งออกรายการในเครื่อง (CSV)",
+        recordsCount: rows.length,
+        type: "EXPORT_CSV",
         status: "SUCCESS",
         actor: user?.name || "ผู้ดูแลระบบ",
-        details: `เชื่อมต่อและปรับปรุงข้อมูลรายวิชาและผู้ช่วยสอนสำเร็จ (${updatedCourses.length} รายการ)`,
-      });
-      setImportLogs(newLogs);
-      setSyncing(false);
-      setSyncSuccessMsg("เชื่อมต่อและปรับปรุงข้อมูลจากระบบทะเบียนมหาวิทยาลัยสำเร็จแล้ว");
+        details: `ส่งออกรายวิชา ${rows.length} section${courseTermFilter ? ` (ภาค ${termLabelOf(courseTermFilter)})` : ""}`,
+      }));
+      setSyncSuccessMsg(`ส่งออกรายวิชา ${rows.length} section แล้ว`);
       setTimeout(() => setSyncSuccessMsg(""), 4000);
-    }, 1200);
+    } catch (error) {
+      setCsvError(`ส่งออกไม่สำเร็จ: ${error.message}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    const label = importTerm ? termLabelOf(importTerm.id) : "1/2569";
+    downloadCsv("course-import-template.csv", COURSE_CSV_HEADERS, [
+      ["CS361", "สถาปัตยกรรมซอฟต์แวร์บนคลาวด์", "Cloud-Based Software Architecture", "650001", label],
+    ]);
   };
 
   const handleCsvUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    setCsvError("");
+    setCsvPreview(null);
 
-    // Simulate CSV parsing
+    if (file.size > 1024 * 1024) {
+      setCsvError("ไฟล์ใหญ่เกิน 1 MB");
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = (event) => {
-      const content = event.target?.result;
-      setCsvPreview({
-        fileName: file.name,
-        rows: [
-          { code: "CS101", name: "Fundamental Computer Programming", sec: "650001", hours: 45, rate: 600 },
-          { code: "CS213", name: "Data Structures", sec: "650001", hours: 45, rate: 600 },
-          { code: "CS341", name: "Software Engineering", sec: "650001", hours: 45, rate: 600 },
-          { code: "CS361", name: "Cloud-Based Software Architecture", sec: "650001", hours: 45, rate: 600 },
-        ],
-      });
+      const { rows, error } = parseCourseImport(event.target?.result, academicTerms, importTerm);
+      if (error) {
+        setCsvError(`${file.name}: ${error}`);
+        return;
+      }
+      setCsvPreview({ fileName: file.name, rows });
     };
-    reader.readAsText(file);
+    reader.onerror = () => setCsvError("อ่านไฟล์ไม่สำเร็จ");
+    reader.readAsText(file, "utf-8");
   };
 
-  const handleConfirmCsvImport = () => {
-    if (!csvPreview) return;
-    const newLogs = addImportLog({
-      source: `CSV Upload (${csvPreview.fileName})`,
-      recordsCount: csvPreview.rows.length,
+  const handleConfirmCsvImport = async () => {
+    if (!csvPreview || importing) return;
+    const valid = csvPreview.rows.filter((r) => !r.error);
+    if (!valid.length) return;
+
+    setImporting(true);
+    const failures = [];
+    let ok = 0;
+
+    for (const row of valid) {
+      try {
+        if (dbCourses) {
+          await createSection({
+            course_code: row.course_code,
+            course_name_th: row.course_name_th,
+            course_name_en: row.course_name_en,
+            term_id: Number(row.term_id),
+            section_no: row.section_no,
+          });
+        } else {
+          setCourses(saveMasterCourse({
+            ...row,
+            term_id: Number(row.term_id),
+            section_id: `${Date.now()}-${row.line}`,
+            max_hour: 45,
+            rate: 600,
+            status: "ACTIVE",
+          }));
+        }
+        ok += 1;
+      } catch (error) {
+        failures.push(`แถว ${row.line} ${row.course_code}/${row.section_no}: ${error.message}`);
+      }
+    }
+
+    const skipped = csvPreview.rows.length - valid.length;
+    setImportLogs(addImportLog({
+      source: `นำเข้า CSV (${csvPreview.fileName})`,
+      recordsCount: ok,
       type: "IMPORT_CSV",
-      status: "SUCCESS",
+      status: failures.length || skipped ? (ok ? "PARTIAL" : "FAILED") : "SUCCESS",
       actor: user?.name || "ผู้ดูแลระบบ",
-      details: `นำเข้าข้อมูลจากไฟล์ ${csvPreview.fileName} จำนวน ${csvPreview.rows.length} รายการสำเร็จ`,
-    });
-    setImportLogs(newLogs);
+      details: `เพิ่มสำเร็จ ${ok} · ไม่ผ่านการตรวจ ${skipped} · บันทึกไม่สำเร็จ ${failures.length}${dbCourses ? "" : " (บันทึกในเครื่อง)"}`,
+    }));
+
+    setImporting(false);
     setCsvPreview(null);
-    setSyncSuccessMsg("นำเข้าข้อมูลจากไฟล์ CSV สำเร็จและบันทึกประวัติการแลกเปลี่ยนข้อมูลแล้ว");
-    setTimeout(() => setSyncSuccessMsg(""), 4000);
+    if (dbCourses) reloadDbCourses();
+    setCsvError(failures.length ? failures.slice(0, 5).join("\n") + (failures.length > 5 ? `\nและอีก ${failures.length - 5} แถว` : "") : "");
+    setSyncSuccessMsg(`นำเข้าสำเร็จ ${ok} จาก ${csvPreview.rows.length} แถว${dbCourses ? " (บันทึกลงฐานข้อมูล)" : ""}`);
+    setTimeout(() => setSyncSuccessMsg(""), 5000);
   };
 
   const openUserRoleModal = (userObj) => {
@@ -2365,6 +2434,15 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
           ========================================================= */}
       {activeTab === "rules" && (
         <form onSubmit={handleSaveRules} className="space-y-6">
+          <div className="flex items-start gap-2 p-4 rounded-2xl bg-amber-50 text-amber-900 border border-amber-200 text-xs leading-5">
+            <Info size={16} className="shrink-0 mt-0.5" />
+            <span>
+              ค่าในหน้านี้ใช้กับการแจ้งเตือนความผิดปกติและรายงานบนเว็บ และบันทึกไว้ในเบราว์เซอร์ที่ตั้งค่าเท่านั้น
+              ส่วนกฎที่บังคับจริงตอนยื่นคำขอ (โควตาชั่วโมงต่อคนต่อ section, ลำดับสถานะ, สิทธิ์ตามบทบาท)
+              ตรวจที่ backend ทุกครั้ง แก้โควตาได้ที่แท็บข้อมูลพื้นฐาน &gt; ผู้สอนประจำ section
+            </span>
+          </div>
+
           {rulesSavedMsg && (
             <div className="flex items-center gap-2 p-4 rounded-2xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-sm font-semibold animate-fade-in">
               <CheckCircle2 size={18} />
@@ -2950,126 +3028,165 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
             </div>
           )}
 
+          {csvError && (
+            <div className="flex items-start gap-2 p-4 rounded-2xl bg-rose-50 text-rose-800 border border-rose-200 text-sm font-semibold whitespace-pre-line">
+              <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+              <span>{csvError}</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Source 1: TU Registrar System Sync */}
+            {/* ส่งออก */}
             <SectionCard hoverable={false} className="p-6">
               <div className="w-12 h-12 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center mb-4">
-                <RefreshCw size={24} className={syncing ? "animate-spin" : ""} />
+                <Download size={24} />
               </div>
               <h4 className="font-extrabold text-base text-slate-900">
-                เชื่อมต่อระบบทะเบียนมหาวิทยาลัย (TU Registrar)
+                ส่งออกรายวิชา (CSV)
               </h4>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                ดึงข้อมูลตารางสอน รายวิชา และการมอบหมายอาจารย์/ผู้ช่วยสอน TA ล่าสุดจากระบบส่วนกลางของมหาวิทยาลัยโดยตรง
+                ดาวน์โหลดรายวิชาและกลุ่มเรียน{dbCourses ? "จากฐานข้อมูล" : "ในเครื่อง"}
+                {courseTermFilter ? ` ของภาค ${termLabelOf(courseTermFilter)}` : " ทุกภาค"} เพื่อส่งต่อระบบอื่น
+                หรือแก้ไขแล้วนำกลับเข้ามาได้ (หัวคอลัมน์ชุดเดียวกับการนำเข้า)
               </p>
 
               <div className="mt-6">
                 <button
                   type="button"
                   disabled={syncing}
-                  onClick={handleSyncTU}
+                  onClick={handleExportCourses}
                   className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl font-bold text-sm text-white shadow-md disabled:opacity-50"
                   style={{ background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})` }}
                 >
-                  <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />
-                  <span>{syncing ? "กำลังเชื่อมต่อและนำเข้าข้อมูล..." : "ดึงข้อมูลจาก TU Registrar (Sync Now)"}</span>
+                  <Download size={16} />
+                  <span>{syncing ? "กำลังเตรียมไฟล์..." : "ส่งออกรายวิชา (CSV)"}</span>
                 </button>
               </div>
             </SectionCard>
 
-            {/* Source 2: CSV / Excel Upload */}
+            {/* นำเข้า */}
             <SectionCard hoverable={false} className="p-6">
               <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mb-4">
                 <Upload size={24} />
               </div>
               <h4 className="font-extrabold text-base text-slate-900">
-                นำเข้าข้อมูลจากไฟล์ CSV (Manual Import)
+                นำเข้ารายวิชาจากไฟล์ CSV
               </h4>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                อัปโหลดไฟล์ CSV รายวิชาและภาระงานสอนเพื่อปรับปรุงข้อมูลในระบบ พร้อมระบบตรวจสอบความถูกต้องก่อนนำเข้า
+                ระบบตรวจทุกแถวก่อนนำเข้า แถวที่ผิดจะไม่ถูกบันทึก
+                {dbCourses ? " · บันทึกลงฐานข้อมูลเป็น section ใหม่" : " · โหมดทดลอง บันทึกในเครื่อง"}
+                {" · แถวที่ไม่ระบุภาคจะใช้ภาค "}{importTerm ? termLabelOf(importTerm.id) : "-"}
               </p>
 
-              <div className="mt-6 flex gap-3">
-                <label className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl font-bold text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition-colors">
+              <div className="mt-6 flex flex-wrap gap-3">
+                <label className="flex-1 min-w-[10rem] flex items-center justify-center gap-2 py-3 rounded-2xl font-bold text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-teal-500">
                   <Upload size={16} />
                   <span>เลือกไฟล์ CSV</span>
-                  <input type="file" accept=".csv" onChange={handleCsvUpload} className="hidden" />
+                  <input type="file" accept=".csv,text/csv" onChange={handleCsvUpload} className="sr-only" />
                 </label>
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  className="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl font-semibold text-sm border hover:bg-slate-50 whitespace-nowrap"
+                  style={{ borderColor: C.border, color: C.tealDark }}
+                >
+                  <FileText size={16} />
+                  ไฟล์ต้นแบบ
+                </button>
               </div>
             </SectionCard>
           </div>
 
-          {/* CSV Preview Modal / Area */}
-          {csvPreview && (
-            <SectionCard hoverable={false} className="p-6 border-2 border-teal-500 animate-fade-in">
-              <div className="flex items-center justify-between pb-3 border-b mb-3">
-                <div>
-                  <h4 className="font-bold text-sm text-slate-900">
-                    ตรวจสอบตัวอย่างข้อมูลก่อนนำเข้า: {csvPreview.fileName}
-                  </h4>
-                  <p className="text-xs text-emerald-600 font-semibold">
-                    ✓ ตรวจสอบรูปแบบข้อมูลผ่านเกณฑ์ทั้งหมด ({csvPreview.rows.length} รายการ)
-                  </p>
+          {/* ตรวจข้อมูลก่อนนำเข้า */}
+          {csvPreview && (() => {
+            const validCount = csvPreview.rows.filter((r) => !r.error).length;
+            const invalidCount = csvPreview.rows.length - validCount;
+            return (
+              <SectionCard hoverable={false} className="p-6 border-2 border-teal-500 animate-fade-in">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b mb-3">
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-900">
+                      ตรวจข้อมูลก่อนนำเข้า: {csvPreview.fileName}
+                    </h4>
+                    <p className="text-xs font-semibold">
+                      <span className="text-emerald-700">ผ่าน {validCount} แถว</span>
+                      {invalidCount > 0 && <span className="text-rose-700"> · ไม่ผ่าน {invalidCount} แถว (จะข้าม)</span>}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={importing}
+                      onClick={() => setCsvPreview(null)}
+                      className="px-3 py-1.5 rounded-full text-xs font-semibold border hover:bg-slate-50 disabled:opacity-50"
+                      style={{ borderColor: C.border }}
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      type="button"
+                      disabled={importing || validCount === 0}
+                      onClick={handleConfirmCsvImport}
+                      className="px-4 py-1.5 rounded-full text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                      style={{ background: C.tealDark }}
+                    >
+                      {importing ? "กำลังนำเข้า..." : `นำเข้า ${validCount} แถว`}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setCsvPreview(null)}
-                    className="px-3 py-1.5 rounded-full text-xs font-semibold border hover:bg-slate-50"
-                    style={{ borderColor: C.border }}
-                  >
-                    ยกเลิก
-                  </button>
-                  <button
-                    onClick={handleConfirmCsvImport}
-                    className="px-4 py-1.5 rounded-full text-xs font-bold text-white shadow-sm"
-                    style={{ background: C.tealDark }}
-                  >
-                    ยืนยันนำเข้าข้อมูล
-                  </button>
-                </div>
-              </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 text-slate-700">
-                      <th className="px-3 py-2 text-left">รหัสวิชา</th>
-                      <th className="px-3 py-2 text-left">ชื่อวิชา</th>
-                      <th className="px-3 py-2 text-center">Section</th>
-                      <th className="px-3 py-2 text-center">โควตาชั่วโมง</th>
-                      <th className="px-3 py-2 text-center">อัตรา</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y" style={{ borderColor: C.border }}>
-                    {csvPreview.rows.map((r, i) => (
-                      <tr key={i}>
-                        <td className="px-3 py-2 font-mono font-bold text-teal-800">{r.code}</td>
-                        <td className="px-3 py-2 font-medium">{r.name}</td>
-                        <td className="px-3 py-2 text-center font-mono">{r.sec}</td>
-                        <td className="px-3 py-2 text-center font-bold">{r.hours} ชม.</td>
-                        <td className="px-3 py-2 text-center">฿{r.rate}</td>
+                <div className="overflow-x-auto max-h-[28rem] overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0">
+                      <tr className="bg-slate-100 text-slate-700">
+                        <th className="px-3 py-2 text-left">แถว</th>
+                        <th className="px-3 py-2 text-left">รหัสวิชา</th>
+                        <th className="px-3 py-2 text-left">ชื่อวิชา</th>
+                        <th className="px-3 py-2 text-center">Section</th>
+                        <th className="px-3 py-2 text-center">ภาค</th>
+                        <th className="px-3 py-2 text-left">ผลตรวจ</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </SectionCard>
-          )}
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: C.border }}>
+                      {csvPreview.rows.map((r) => (
+                        <tr key={r.line} className={r.error ? "bg-rose-50/60" : ""}>
+                          <td className="px-3 py-2 text-slate-500">{r.line}</td>
+                          <td className="px-3 py-2 font-mono font-bold text-teal-800">{r.course_code || "—"}</td>
+                          <td className="px-3 py-2 font-medium">
+                            {r.course_name_th || "—"}
+                            {r.course_name_en && <span className="block text-slate-500">{r.course_name_en}</span>}
+                          </td>
+                          <td className="px-3 py-2 text-center font-mono">{r.section_no || "—"}</td>
+                          <td className="px-3 py-2 text-center">{r.term_label || "—"}</td>
+                          <td className={`px-3 py-2 ${r.error ? "text-rose-700" : "text-emerald-700 font-semibold"}`}>
+                            {r.error || "พร้อมนำเข้า"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </SectionCard>
+            );
+          })()}
 
           {/* Import Audit Trail (FR10) */}
           <SectionCard hoverable={false} className="p-6">
             <h4 className="font-bold text-base text-slate-900 mb-3 flex items-center justify-between">
-              <span>ประวัติการนำเข้าและแลกเปลี่ยนข้อมูลย้อนหลัง</span>
-              <span className="text-xs text-slate-500 font-normal">บันทึกเพื่อความโปร่งใสและตรวจสอบย้อนหลัง</span>
+              <span>ประวัติการนำเข้าและส่งออกข้อมูล</span>
+              <span className="text-xs text-slate-500 font-normal">เก็บในเบราว์เซอร์นี้ (การแก้ข้อมูลใน DB ดูได้ที่ประวัติการดำเนินการ)</span>
             </h4>
 
             <div className="divide-y" style={{ borderColor: C.border }}>
+              {importLogs.length === 0 && (
+                <p className="py-4 text-sm text-slate-500">ยังไม่มีการนำเข้าหรือส่งออกในเบราว์เซอร์นี้</p>
+              )}
               {importLogs.map((log) => (
                 <div key={log.id} className="py-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-sm text-slate-900">{log.source}</span>
-                      <span className="text-[0.625rem] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                      <span className={`text-[0.625rem] font-bold px-2 py-0.5 rounded-full ${log.status === "SUCCESS" ? "bg-emerald-100 text-emerald-800" : log.status === "FAILED" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800"}`}>
                         {log.status}
                       </span>
                     </div>
