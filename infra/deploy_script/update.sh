@@ -46,6 +46,8 @@ PREFIX="${PREFIX:-cs361}"
 NET_STACK="${NET_STACK:-cs361-net-test}"
 BACKEND_STACK="${BACKEND_STACK:-cs361-backend-test}"
 export AWS_DEFAULT_REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-us-east-1}}"
+# template มีภาษาไทย: บังคับ AWS CLI อ่านไฟล์เป็น UTF-8 (บน Windows ค่าเริ่มต้นเป็น cp1252/cp874 จะ error "charmap codec can't decode")
+export AWS_CLI_FILE_ENCODING="${AWS_CLI_FILE_ENCODING:-UTF-8}"
 BACKEND_TEMPLATE="$ROOT/infra/backend.yaml"
 PACKAGED="$ROOT/build/packaged-backend.yaml"
 
@@ -234,7 +236,7 @@ DEPLOY_ARGS=(
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
   echo "==> DRY_RUN: สร้าง change set เพื่อดูว่าจะเปลี่ยนอะไร (ยังไม่ deploy)"
-  out="$(aws cloudformation deploy "${DEPLOY_ARGS[@]}" --no-execute-changeset 2>&1)" || { echo "$out"; exit 1; }
+  out="$(env -u AWS_CLI_FILE_ENCODING aws cloudformation deploy "${DEPLOY_ARGS[@]}" --no-execute-changeset 2>&1)" || { echo "$out"; exit 1; }
   cs_arn="$(grep -o 'arn:aws:cloudformation:[^ ]*changeSet/[^ ]*' <<<"$out" | head -n 1 || true)"
   if [ -z "$cs_arn" ]; then
     echo "    ไม่มีอะไรเปลี่ยน"
@@ -250,7 +252,7 @@ fi
 
 START_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "==> deploy backend stack: $BACKEND_STACK"
-aws cloudformation deploy "${DEPLOY_ARGS[@]}"
+env -u AWS_CLI_FILE_ENCODING aws cloudformation deploy "${DEPLOY_ARGS[@]}"
 
 # ---------- 4) migration (เฉพาะเมื่อไฟล์ SQL หรือ runner เปลี่ยนจากที่รันไปล่าสุด) ----------
 # เทียบ hash ของ build/migrate กับ hash ที่บันทึกไว้หลัง migration สำเร็จครั้งล่าสุด

@@ -48,6 +48,8 @@ BACKEND_STACK="${BACKEND_STACK:-cs361-backend-test}"   # ชื่อ stack ข�
 FUNCTION_PREFIX="${FUNCTION_PREFIX:-GRP05-test-}"      # คำนำหน้าชื่อ Lambda (-test- กันชื่อชนกับตัวจริง)
 CORS_ORIGIN="${CORS_ORIGIN:-*}"                        # origin ของเว็บ ช่วงทดสอบใช้ *
 export AWS_DEFAULT_REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-us-east-1}}"   # Learner Lab ใช้ us-east-1
+# template มีภาษาไทย: บังคับ AWS CLI อ่านไฟล์เป็น UTF-8 (บน Windows ค่าเริ่มต้นเป็น cp1252/cp874 จะ error "charmap codec can't decode")
+export AWS_CLI_FILE_ENCODING="${AWS_CLI_FILE_ENCODING:-UTF-8}"
 
 NET_TEMPLATE="$ROOT/infra/network.yaml"
 BACKEND_TEMPLATE="$ROOT/infra/backend.yaml"
@@ -95,10 +97,37 @@ fi
 # --no-fail-on-empty-changeset  ไม่มีอะไรเปลี่ยนก็ไม่ถือว่า error (ทำให้รันซ้ำได้)
 # network.yaml ไม่ใช้ SAM จึงไม่ต้อง package และไม่ต้องใส่ --capabilities
 echo "==> deploy network stack: $NET_STACK"
+
+# stack ที่สร้างครั้งแรกไม่สำเร็จจะค้างเป็น ROLLBACK_COMPLETE ซึ่ง deploy ทับไม่ได้ ต้องลบก่อน (ข้างในไม่มี resource เหลือแล้ว)
+NET_STATUS="$(aws cloudformation describe-stacks --stack-name "$NET_STACK" \
+  --query "Stacks[0].StackStatus" --output text 2>/dev/null || echo NONE)"
+if [ "$NET_STATUS" = "ROLLBACK_COMPLETE" ]; then
+  echo "    $NET_STACK ค้างสถานะ ROLLBACK_COMPLETE จากครั้งก่อน ลบทิ้งก่อนสร้างใหม่"
+  aws cloudformation delete-stack --stack-name "$NET_STACK"
+  aws cloudformation wait stack-delete-complete --stack-name "$NET_STACK"
+  NET_STATUS=NONE
+fi
+
+# AZ ของ subnet Lambda ต้องเป็น AZ ที่ VPC endpoint ของ Cognito รองรับ
+# ชื่อ AZ (us-east-1a, 1d, ...) ของแต่ละ account ชี้ไปคนละโซนจริง จึงต้องถาม AWS ไม่ใช้ค่าตายตัว
+#   ตั้ง AZ_LAMBDA เองได้ / stack ที่มีอยู่แล้วใช้ค่าเดิม (เปลี่ยน AZ = สร้าง subnet ใหม่)
+if [ -z "${AZ_LAMBDA:-}" ]; then
+  if [ "$NET_STATUS" != "NONE" ]; then
+    AZ_LAMBDA="$(aws cloudformation describe-stacks --stack-name "$NET_STACK" \
+      --query "Stacks[0].Parameters[?ParameterKey=='AzLambda'].ParameterValue" --output text | tr -d '\r')"
+  else
+    AZ_LAMBDA="$(aws ec2 describe-vpc-endpoint-services \
+      --service-names "com.amazonaws.$AWS_DEFAULT_REGION.cognito-idp" \
+      --query "ServiceDetails[0].AvailabilityZones[0]" --output text | tr -d '\r')"
+  fi
+fi
+echo "    AZ ของ subnet Lambda: $AZ_LAMBDA"
+
 aws cloudformation deploy \
   --stack-name "$NET_STACK" \
   --template-file "$NET_TEMPLATE" \
   --parameter-overrides Prefix="$PREFIX" DbPassword="$DB_PASSWORD" CorsAllowedOrigin="$CORS_ORIGIN" \
+      AzLambda="$AZ_LAMBDA" \
   --no-fail-on-empty-changeset
 
 # ---------- 4) backend stack ----------
@@ -116,7 +145,8 @@ aws cloudformation package \
 #     NetworkStackName  ให้ backend รู้ว่าจะ import ค่า (subnet, SG, RDS, bucket) จาก stack ไหน
 #     LabRoleArn        สิทธิ์ของ Lambda ส่วนใหญ่ (Lambda Admin ใช้ role แยก)
 echo "==> deploy backend stack: $BACKEND_STACK"
-aws cloudformation deploy \
+# ไฟล์ packaged ถูก aws cli เขียนด้วย encoding ของเครื่อง (Windows ไทย = cp874) จึงต้องอ่านกลับด้วย encoding เดียวกัน ไม่ใช่ UTF-8
+env -u AWS_CLI_FILE_ENCODING aws cloudformation deploy \
   --stack-name "$BACKEND_STACK" \
   --template-file "$ROOT/build/packaged-backend.yaml" \
   --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
