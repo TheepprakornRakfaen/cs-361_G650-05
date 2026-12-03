@@ -1,0 +1,25 @@
+{
+  "scenario": "TS-03",
+  "name": "Search and Filter",
+  "run_id": "baseline-TS-03-run-01",
+  "timestamp_utc": "2026-12-03T07:34:17.689Z",
+  "baseline_commit": "UNVERIFIED",
+  "virtual_users": 1,
+  "warmup_requests": 5,
+  "planned_requests": 30,
+  "measured_requests": 30,
+  "complete": true,
+  "think_time_seconds": 1,
+  "response_time_ms": {
+    "average": 290.52426999999994,
+    "min": 272.945,
+    "p50": 280.1796,
+    "p95": 307.71063,
+    "p99": 383.8553790000001,
+    "max": 414.4692
+  },
+  "http_error_rate_percent": 0,
+  "validation_error_rate_percent": 0,
+  "average_response_chars": 665,
+  "target_p95_ms": 1000
+}

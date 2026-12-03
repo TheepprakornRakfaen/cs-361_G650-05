@@ -193,6 +193,17 @@ function validateResponse(response, fixture) {
       Number(body.claim?.status) === 2;
   }
 
+
+  if (scenarioId === "TS-05" && responseOK) {
+    console.log(
+      "[CREATED_CLAIM] " + JSON.stringify({
+        claimId: response.json().id,
+        iteration: iteration,
+        phase: isWarmup ? "warmup" : "measured"
+      })
+    );
+  }
+
   return false;
 }
 

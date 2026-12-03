@@ -1,0 +1,25 @@
+{
+  "scenario": "TS-04",
+  "name": "Report",
+  "run_id": "baseline-TS-04-run-01",
+  "timestamp_utc": "2026-12-03T07:41:04.082Z",
+  "baseline_commit": "UNVERIFIED",
+  "virtual_users": 1,
+  "warmup_requests": 5,
+  "planned_requests": 30,
+  "measured_requests": 30,
+  "complete": true,
+  "think_time_seconds": 1,
+  "response_time_ms": {
+    "average": 308.2873066666667,
+    "min": 285.1668,
+    "p50": 306.13435,
+    "p95": 350.2466349999999,
+    "p99": 422.28363300000007,
+    "max": 443.1788
+  },
+  "http_error_rate_percent": 0,
+  "validation_error_rate_percent": 0,
+  "average_response_chars": 667,
+  "target_p95_ms": 1500
+}

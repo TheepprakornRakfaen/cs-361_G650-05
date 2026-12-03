@@ -1,0 +1,25 @@
+{
+  "scenario": "TS-01",
+  "name": "My Claims",
+  "run_id": "baseline-TS-01-run-01",
+  "timestamp_utc": "2026-12-03T07:16:54.656Z",
+  "baseline_commit": "UNVERIFIED",
+  "virtual_users": 1,
+  "warmup_requests": 10,
+  "planned_requests": 100,
+  "measured_requests": 100,
+  "complete": true,
+  "think_time_seconds": 1,
+  "response_time_ms": {
+    "average": 328.50661,
+    "min": 302.5185,
+    "p50": 330.71655,
+    "p95": 345.102945,
+    "p99": 399.10362700000024,
+    "max": 439.5874
+  },
+  "http_error_rate_percent": 0,
+  "validation_error_rate_percent": 0,
+  "average_response_chars": 7872,
+  "target_p95_ms": 500
+}
