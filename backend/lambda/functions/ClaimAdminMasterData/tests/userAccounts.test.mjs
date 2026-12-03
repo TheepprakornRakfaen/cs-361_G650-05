@@ -26,3 +26,13 @@ test("rejects malformed email and out-of-range names", () => {
   assert.equal(normalizeUserName(" "), null);
   assert.equal(normalizeUserName("x".repeat(101)), null);
 });
+
+test("splits a full name into Cognito's required name attributes", async () => {
+  const { nameAttributes } = await import("../userAccounts.mjs");
+  assert.deepEqual(nameAttributes(" สมชาย  ใจ ดี "), [
+    { Name: "name", Value: "สมชาย  ใจ ดี" },
+    { Name: "given_name", Value: "สมชาย" },
+    { Name: "family_name", Value: "ใจ ดี" },
+  ]);
+  assert.equal(nameAttributes("Mononym")[2].Value, "-");
+});

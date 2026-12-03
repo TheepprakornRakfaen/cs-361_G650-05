@@ -61,7 +61,7 @@ import {
   rolesFromGroups,
   wouldRemoveLastAdmin,
 } from "./roleGroups.mjs";
-import { normalizeNewUser, normalizeUserName } from "./userAccounts.mjs";
+import { nameAttributes, normalizeNewUser, normalizeUserName } from "./userAccounts.mjs";
 import { ADMIN_FIELDS, normalizeProfileFields, toProfile } from "./userProfile.mjs";
 import { normalizePeriodCreate, normalizePeriodPatch } from "./periods.mjs";
 import {
@@ -466,7 +466,7 @@ async function createUser(body, actorSub) {
         MessageAction: "SUPPRESS",
         UserAttributes: [
           { Name: "email", Value: account.email },
-          { Name: "name", Value: account.name },
+          ...nameAttributes(account.name),
         ],
         UserPoolId: userPoolId,
         Username: account.email,
@@ -640,7 +640,7 @@ async function updateUserAccount(rawUserId, body, actorSub) {
     if (hasName) {
       await cognitoRequest(
         new AdminUpdateUserAttributesCommand({
-          UserAttributes: [{ Name: "name", Value: name }],
+          UserAttributes: nameAttributes(name),
           UserPoolId: userPoolId,
           Username: cognitoUser.Username,
         }),
