@@ -125,7 +125,7 @@ export default function Topbar({
 
   return (
     <header
-      className="flex items-center justify-between gap-3 px-4 sm:px-6 md:px-9 h-16 sm:h-20 shrink-0 sticky top-0 z-50"
+      className="flex items-center justify-between gap-3 px-4 sm:px-6 md:px-9 h-14 sm:h-16 shrink-0 sticky top-0 z-50"
       style={{
         background: `linear-gradient(90deg, ${C.tealDark} 0%, #2B6CA8 100%)`,
         borderBottom: "1px solid rgba(255,255,255,0.12)",
@@ -148,7 +148,7 @@ export default function Topbar({
           /* Search Box + ผลลัพธ์ที่ลอยอยู่ใต้ช่องค้นหา */
           <div ref={searchWrapRef} className="relative w-full max-w-xl">
             <div
-              className="flex items-center gap-2 rounded-xl px-3 py-2.5 w-full transition-all duration-200"
+              className="flex items-center gap-2 rounded-xl px-3 py-1.5 sm:py-2 w-full transition-all duration-200"
               style={{
                 background: "#FFFFFF",
                 border: `1px solid ${C.border}`,
@@ -282,7 +282,7 @@ export default function Topbar({
           <button
             onClick={onContactClick}
             aria-label="ติดต่อเรา"
-            className="flex items-center gap-2 h-11 px-4 rounded-xl font-semibold text-sm text-white border border-white/30 bg-white/10 hover:bg-white/20 hover:border-white/50 transition-all active:scale-[0.98] shrink-0"
+            className="flex items-center gap-2 h-9 sm:h-10 px-3.5 sm:px-4 rounded-xl font-semibold text-sm text-white border border-white/30 bg-white/10 hover:bg-white/20 hover:border-white/50 transition-all active:scale-[0.98] shrink-0"
           >
             <Mail size={17} />
             <span className="hidden sm:inline">ติดต่อเรา</span>
@@ -418,7 +418,7 @@ export default function Topbar({
           <button
             onClick={onProfileClick}
             aria-label="เข้าสู่ระบบ"
-            className="flex items-center gap-2 h-11 pl-4 pr-5 rounded-xl font-bold text-sm text-white transition-all active:scale-[0.98] shrink-0"
+            className="flex items-center gap-2 h-9 sm:h-10 pl-3.5 pr-4 sm:pl-4 sm:pr-5 rounded-xl font-bold text-sm text-white transition-all active:scale-[0.98] shrink-0"
             style={{ background: C.rose }}
           >
             <LogIn size={17} />
