@@ -2,6 +2,20 @@
 
 ระบบกลางสำหรับยื่น ตรวจสอบ อนุมัติ และติดตามสถานะการเบิกค่าตอบแทนการสอนของอาจารย์และผู้ช่วยสอน (TA)
 
+## ลิงก์สำคัญ (Final V7)
+
+| รายการ | ลิงก์ |
+|---|---|
+| ระบบที่ใช้งานได้ | https://development.d16mvx6fa4f5zv.amplifyapp.com/ |
+| บัญชีทดสอบ | มี 4 บทบาท (อาจารย์ ผู้ตรวจ ผู้อนุมัติ ผู้ดูแลระบบ) ส่งให้อาจารย์ทางแบบฟอร์มส่งงาน ไม่เก็บรหัสผ่านใน repo |
+| ข้อจำกัดการเข้าถึง | ระบบรันบน AWS Academy Learner Lab ถ้า RDS ถูกหยุด API จะตอบ 500/502 จนกว่าจะเปิด RDS ใหม่ |
+| Architecture Decision Records | [docs/adr/](docs/adr/README.md) |
+| Architecture Diagram | [docs/AWS_Architecture/](docs/AWS_Architecture/AWS_Architecture.md) |
+| วิธี deploy / สร้างระบบใหม่ | [infra/README.md](infra/README.md) |
+| Evidence Index | [docs/testing/Report_Section6_and_Evidence.md](docs/testing/Report_Section6_and_Evidence.md) |
+| ผลทดสอบ V6 Performance & Cost | [docs/performance/](docs/performance/), [docs/cost/](docs/cost/V6-05_COST_OPTIMIZATION.md) |
+| ผลทดสอบ V7 | [docs/testing/](docs/testing/) |
+
 ## สารบัญ
 
 1. [ภาพรวมโครงการ](#1-ภาพรวมโครงการ)
