@@ -22,13 +22,14 @@
 
 ### 6.2 End-to-End Validation — Operational Excellence
 
-ทดสอบบนระบบจริงด้วยบัญชีทดสอบ 4 บทบาท เมื่อ 3 ธ.ค. 2569 (คำขอทดสอบมี `[TEST-V7]`)
+ทดสอบทั้งบนระบบจริงด้วยบัญชีทดสอบ 4 บทบาท และชุดทดสอบ E2E อัตโนมัติ เมื่อ 3 ธ.ค. 2569 ([V7-02_Workflow.md](V7-02_Workflow.md), คำขอทดสอบบนระบบจริงมี `[TEST-V7]`)
 - ✅ ยื่น → ตรวจผ่าน → อนุมัติ (`…-EEA8`) สถานะ "อนุมัติแล้ว รอจ่ายเงิน" [E15]
 - ✅ ยื่น → ส่งกลับพร้อมเหตุผล → แก้ไข → ยื่นใหม่ (`…-54CF`) [E16]
 - ✅ ยื่น → ตรวจผ่าน → ไม่อนุมัติพร้อมเหตุผล (`…-C0A2`) [E17]
 - ✅ กฎ: ส่งกลับ/ไม่อนุมัติต้องมีเหตุผล, คืนโควตาชั่วโมงเมื่อส่งกลับ/ไม่อนุมัติ (22 → 28 → 24 จาก 45), audit log บันทึกครบทุกขั้น
-- พบ bug วิกฤต: คำขอของอาจารย์ (ไม่ต้องแนบไฟล์) ถูกบล็อกตอนตรวจผ่าน แก้และทดสอบซ้ำผ่านแล้ว [E21]
-- ⚠️ คำขอที่อนุมัติแล้วยังไม่เปลี่ยนเป็น "จ่ายเงินแล้ว" อัตโนมัติ (Known Issue)
+- ✅ ทดสอบ E2E อัตโนมัติทั้งฝั่ง Backend Lambda 6 ตัว (`qa/workflow/e2e-workflow.test.mjs` **3/3**) และ Frontend Flow (`teaching-claim-system/tests/e2e-workflow.test.js`, `npm test` **42/42**) ครอบคลุม Draft, Submit + Evidence linkage, Review/Return/Resubmit/Reject/Approve/Auto-Pay, Self-approval block และ `claim_period_section` [E23]
+- พบ bug วิกฤต: คำขอของอาจารย์ (ไม่ต้องแนบไฟล์) ถูกบล็อกตอนตรวจผ่าน แก้และทดสอบซ้ำผ่านแล้ว [E21] และแก้ `devMockApi.js` เรื่อง `resend`/batch evidence ในโหมดทดลองแล้ว
+- ⚠️ คำขอที่อนุมัติแล้วยังไม่เปลี่ยนเป็น "จ่ายเงินแล้ว" อัตโนมัติบน AWS (Known Issue: ยังไม่มีตัวตั้งเวลาเรียก `autoPayClaim`)
 
 ### 6.3 Reliability — Reliability Pillar
 
@@ -65,5 +66,6 @@
 | E19 | Final acceptance checklist | `docs/testing/V7-09_Acceptance.md` | ✅ |
 | E20 | รายการ bug ที่พบระหว่าง V7 (Cognito 400, หน้าค้างโหลด, นำเข้า CSV จำลอง, ADMIN เปิดหลักฐานได้, ค่าตั้งเก็บในเบราว์เซอร์) | `docs/testing/V7-07_Regression.md` | ✅ |
 | E22 | ผลทดสอบ Reliability & Availability (V7-05: live API, Lambda rollback/failure, frontend error/retry) | `docs/testing/V7-05_Reliability.md`, `qa/reliability/` | ✅ |
+| E23 | รายงานและชุดทดสอบ E2E Workflow & Business Rules (V7-02: Backend Lambdas + Frontend Flow) | `docs/testing/V7-02_Workflow.md`, `qa/workflow/e2e-workflow.test.mjs`, `teaching-claim-system/tests/e2e-workflow.test.js` | ✅ |
 
 

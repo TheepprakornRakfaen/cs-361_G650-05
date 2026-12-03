@@ -1185,13 +1185,16 @@ export async function devMockRequest(path, options = {}) {
 
         if (claim.status !== "RETURNED") {
           throw error(409, "ส่งใหม่ได้เฉพาะคำร้องที่ถูกส่งคืนแก้ไข");
-          throw error(409, "แก้ไขได้เฉพาะคำร้องที่ถูกส่งกลับ");
         }
+
+        const now = new Date().toISOString();
+        addLog(claim, "RESUBMIT", "RETURNED", "SUBMITTED");
 
         Object.assign(claim, body, {
           id: claim.id,
-          status: "RETURNED",
-          updated_at: new Date().toISOString(),
+          status: "SUBMITTED",
+          submitted_at: now,
+          updated_at: now,
         });
 
         return { claim: clone(claim) };
@@ -1262,19 +1265,27 @@ export async function devMockRequest(path, options = {}) {
           };
         }
 
-        // ลงทะเบียนไฟล์ที่อัปโหลดแล้ว (จำประเภทไว้ให้ทดสอบเงื่อนไข "ต้องมีเอกสารลงนาม")
-        if (method === "POST" && body?.file_name) {
-          devEvidence[claim.id] = [
-            ...(devEvidence[claim.id] || []),
-            {
-              id: `ev-${Date.now()}-${(devEvidence[claim.id] || []).length}`,
-              file_name: body.file_name || "ไฟล์แนบ",
-              content_type: body.content_type || "",
-              file_size: body.file_size || 0,
-              evidence_type: body.evidence_type || "supporting",
-              download_url: SAMPLE_EVIDENCE_URL,
-            },
-          ];
+        // ลงทะเบียนไฟล์ที่อัปโหลดแล้ว (รองรับทั้งไฟล์เดียวและ batch { files })
+        if (method === "POST") {
+          const items = Array.isArray(body?.files)
+            ? body.files
+            : body?.file_name
+              ? [body]
+              : [];
+          const added = items.map((item, idx) => ({
+            id: item.evidence_id || `ev-${Date.now()}-${(devEvidence[claim.id] || []).length + idx}`,
+            claim_id: claim.id,
+            file_name: item.file_name || "ไฟล์แนบ",
+            content_type: item.content_type || "",
+            file_size: item.file_size || 0,
+            evidence_type: item.evidence_type || "supporting",
+            download_url: SAMPLE_EVIDENCE_URL,
+          }));
+          devEvidence[claim.id] = [...(devEvidence[claim.id] || []), ...added];
+          if (Array.isArray(body?.files)) {
+            return { results: added.map((ev) => ({ ok: true, evidence: ev })) };
+          }
+          return added[0] ?? { ok: true };
         }
         return { ok: true };
       }
