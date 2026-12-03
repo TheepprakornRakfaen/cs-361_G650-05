@@ -20,11 +20,14 @@
 #        (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN)
 #   2) export DB_PASSWORD='รหัสผ่านฐานข้อมูล'
 #        ใช้ตัวอักษร/ตัวเลขเท่านั้น อย่างน้อย 8 ตัว (จะถูกต่อเข้า DATABASE_URL ตัวอักษรพิเศษทำ URL พัง)
-#   3) (ไม่บังคับ) export SEED_PASSWORD='รหัสผ่านผู้ใช้ทดสอบ'
+#   3) (ไม่บังคับ) export DB_USERNAME='ชื่อผู้ใช้ admin ของฐานข้อมูล'   ค่าตั้งต้น claims_admin
+#        ขึ้นต้นด้วยตัวอักษร ตามด้วยตัวอักษร/ตัวเลข/_ ไม่เกิน 63 ตัว ห้ามใช้คำสงวนของ RDS เช่น admin, postgres
+#        ตั้งได้ตอนสร้าง RDS ครั้งแรกเท่านั้น (เปลี่ยนทีหลัง = CloudFormation สร้าง RDS ใหม่ ข้อมูลหาย สคริปต์จึงหยุดให้)
+#   4) (ไม่บังคับ) export SEED_PASSWORD='รหัสผ่านผู้ใช้ทดสอบ'
 #        ต้องผ่านนโยบายของ Cognito (8 ตัวขึ้นไป มีตัวพิมพ์เล็ก/ใหญ่/ตัวเลข) ถ้าไม่ตั้งจะข้ามขั้นที่ 6
 #
 # ตัวแปรที่เปลี่ยนค่าได้ (มีค่าตั้งต้นให้): PREFIX, NET_STACK, BACKEND_STACK,
-#   FUNCTION_PREFIX, CORS_ORIGIN, ARTIFACT_BUCKET, AWS_REGION
+#   FUNCTION_PREFIX, CORS_ORIGIN, ARTIFACT_BUCKET, AWS_REGION, AZ_LAMBDA, CREATE_ADMIN_ROLE
 #
 # build ใช้ cache: Lambda ที่โค้ดไม่เปลี่ยนจะไม่ถูก build และไม่ถูกอัปเดตซ้ำ (ดู build.sh)
 #   CLEAN=1 = ลบ build/ แล้ว build ใหม่ทุกตัว
@@ -42,6 +45,10 @@ SCRIPT_DIR="$ROOT/infra/deploy_script"
 # ${VAR:?ข้อความ}  = ถ้าไม่ได้ตั้ง VAR ให้หยุดพร้อมแสดงข้อความ (บังคับต้องมีรหัสผ่าน)
 # ${VAR:-ค่า}      = ถ้าไม่ได้ตั้ง VAR ใช้ค่าหลังเครื่องหมาย
 : "${DB_PASSWORD:?ต้อง export DB_PASSWORD ก่อนรัน}"
+DB_USERNAME="${DB_USERNAME:-claims_admin}"             # ชื่อผู้ใช้ admin ของ RDS (ส่งให้ทั้ง network และ backend)
+if ! [[ "$DB_USERNAME" =~ ^[A-Za-z][A-Za-z0-9_]{0,62}$ ]]; then
+  echo "DB_USERNAME ไม่ถูกต้อง: ขึ้นต้นด้วยตัวอักษร ตามด้วยตัวอักษร/ตัวเลข/_ ไม่เกิน 63 ตัว"; exit 1
+fi
 PREFIX="${PREFIX:-cs361}"                              # คำนำหน้าชื่อ resource
 NET_STACK="${NET_STACK:-cs361-net-test}"               # ชื่อ stack ของ network (backend ใช้ชื่อนี้ import ค่า)
 BACKEND_STACK="${BACKEND_STACK:-cs361-backend-test}"   # ชื่อ stack ของ backend
@@ -132,11 +139,25 @@ if [ -z "${AZ_LAMBDA:-}" ]; then
 fi
 echo "    AZ ของ subnet Lambda: $AZ_LAMBDA"
 
+# ชื่อผู้ใช้ DB เปลี่ยนไม่ได้หลังสร้าง RDS (CloudFormation จะลบแล้วสร้าง RDS ใหม่ ข้อมูลหายทั้งหมด)
+# จึงหยุดก่อนถ้า DB_USERNAME ไม่ตรงกับค่าที่ stack เดิมใช้อยู่
+if [ "$NET_STATUS" != "NONE" ]; then
+  CURRENT_DB_USERNAME="$(aws cloudformation describe-stacks --stack-name "$NET_STACK" \
+    --query "Stacks[0].Parameters[?ParameterKey=='DbUsername'].ParameterValue" --output text | tr -d '\r')"
+  if [ "$CURRENT_DB_USERNAME" != "$DB_USERNAME" ]; then
+    echo "RDS ใน $NET_STACK สร้างด้วยผู้ใช้ '$CURRENT_DB_USERNAME' แต่ DB_USERNAME='$DB_USERNAME'"
+    echo "  เปลี่ยนแล้ว RDS จะถูกสร้างใหม่และข้อมูลหาย: export DB_USERNAME='$CURRENT_DB_USERNAME' แล้วรันใหม่"
+    echo "  (ถ้าต้องการชื่อใหม่จริงๆ ให้ลบ stack ด้วย destroy.sh ก่อน)"
+    exit 1
+  fi
+fi
+echo "    ผู้ใช้ฐานข้อมูล: $DB_USERNAME"
+
 aws cloudformation deploy \
   --stack-name "$NET_STACK" \
   --template-file "$NET_TEMPLATE" \
   --parameter-overrides Prefix="$PREFIX" DbPassword="$DB_PASSWORD" CorsAllowedOrigin="$CORS_ORIGIN" \
-      AzLambda="$AZ_LAMBDA" \
+      AzLambda="$AZ_LAMBDA" DbUsername="$DB_USERNAME" \
   --no-fail-on-empty-changeset
 
 # ---------- 4) backend stack ----------
@@ -163,7 +184,7 @@ env -u AWS_CLI_FILE_ENCODING aws cloudformation deploy \
   --parameter-overrides \
       Prefix="$PREFIX" FunctionPrefix="$FUNCTION_PREFIX" NetworkStackName="$NET_STACK" \
       LabRoleArn="$LAB_ROLE_ARN" DbPassword="$DB_PASSWORD" CorsAllowedOrigin="$CORS_ORIGIN" \
-      CreateAdminRole="${CREATE_ADMIN_ROLE:-false}" \
+      DbUsername="$DB_USERNAME" CreateAdminRole="${CREATE_ADMIN_ROLE:-false}" \
   --no-fail-on-empty-changeset
 
 # อ่านค่า Output ของ backend ไว้ใช้ในขั้นถัดไปและตอนสรุป
