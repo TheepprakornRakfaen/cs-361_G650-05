@@ -4,7 +4,62 @@
  */
 import { getDevUser } from "./devAuth";
 import { PERMISSION as P, can, maskEmail } from "../data/roles";
-import { loadProfileEdits } from "../data/profile";
+import { USER_ALWAYS_FIELDS, USER_ONCE_FIELDS, PROFILE_API_FIELDS } from "../data/profile";
+
+/*
+ * ข้อมูลส่วนตัว (app_user) จำลอง แยกตาม username — เลียนแบบกติกาของ POST /api/auth/me
+ *   ยังไม่ล็อก: กรอก phone + คณะ/สาขา/ธนาคาร/เลขบัญชีได้ 1 ครั้ง แล้วล็อก
+ *   ล็อกแล้ว:   แก้ได้เฉพาะ phone
+ */
+const DEV_PROFILES = new Map();
+
+function devProfileOf(user) {
+  const key = user?.username || "";
+  if (!DEV_PROFILES.has(key)) {
+    DEV_PROFILES.set(key, {
+      staff_id: user?.staffId || null,
+      student_id: user?.studentId || null,
+      phone: user?.phone || null,
+      faculty: null,
+      department: null,
+      bank_name: null,
+      bank_account_no: null,
+      completed_at: null,
+      locked: false,
+    });
+  }
+  return DEV_PROFILES.get(key);
+}
+
+function devSaveOwnProfile(user, input) {
+  const profile = devProfileOf(user);
+  const always = USER_ALWAYS_FIELDS.map((f) => PROFILE_API_FIELDS[f]);
+  const once = USER_ONCE_FIELDS.map((f) => PROFILE_API_FIELDS[f]);
+  const allowed = profile.locked ? always : [...always, ...once];
+  const blocked = Object.keys(input).filter((key) => !allowed.includes(key));
+  if (blocked.length) {
+    const error = new Error(
+      profile.locked
+        ? "บันทึกข้อมูลส่วนตัวไปแล้ว แก้ไขได้เฉพาะเบอร์โทรศัพท์ ส่วนอื่นกรุณาติดต่อผู้ดูแลระบบ"
+        : "ชื่อและรหัสบุคลากร/นักศึกษา ผู้ดูแลระบบเป็นผู้กำหนด",
+    );
+    error.status = 403;
+    throw error;
+  }
+  if (!profile.locked && once.some((key) => !String(input[key] || "").trim())) {
+    const error = new Error("กรุณากรอกคณะ สาขาวิชา ธนาคาร และเลขบัญชีให้ครบก่อนบันทึก");
+    error.status = 400;
+    throw error;
+  }
+  allowed.forEach((key) => {
+    if (key in input) profile[key] = String(input[key] ?? "").trim() || null;
+  });
+  if (!profile.locked) {
+    profile.locked = true;
+    profile.completed_at = new Date().toISOString();
+  }
+  return profile;
+}
 
 const DAY = 86400000;
 const now = Date.now();
@@ -185,11 +240,11 @@ const PEOPLE = [
  */
 function resolvePayoutAccount(claim) {
   const username = claim.claimant_email?.split("@")[0] || claim.owner_sub;
-  const savedEdits = loadProfileEdits(username);
-  if (savedEdits?.bankName && savedEdits?.bankAccount) {
+  const saved = DEV_PROFILES.get(username);
+  if (saved?.bank_name && saved?.bank_account_no) {
     return {
-      bank_name: savedEdits.bankName,
-      account_no: savedEdits.bankAccount,
+      bank_name: saved.bank_name,
+      account_no: saved.bank_account_no,
     };
   }
 
@@ -793,8 +848,19 @@ export async function devMockRequest(path, options = {}) {
   const [, resource, id, sub] = parts;
 
   switch (resource) {
-    case "auth":
-      return { ok: true };
+    case "auth": {
+      const profile =
+        method === "POST" && body?.profile
+          ? devSaveOwnProfile(user, body.profile)
+          : devProfileOf(user);
+      return {
+        cognito_sub: user?.cognitoSub,
+        username: user?.email,
+        name: user?.name,
+        groups: user?.groups || [],
+        profile: clone(profile),
+      };
+    }
 
     case "term":
       return { terms: clone(TERMS) };

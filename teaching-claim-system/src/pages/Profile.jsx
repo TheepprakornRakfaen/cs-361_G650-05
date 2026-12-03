@@ -30,25 +30,29 @@ import { getInitial } from "../data/users";
 import { FACULTIES, getDepartments } from "../data/faculties";
 import {
   getEditableProfileFields,
-  saveProfileEdits,
-  applyProfileEdits,
+  mergeServerProfile,
+  toApiProfile,
   validateProfile,
 } from "../data/profile";
+import { saveMyProfile } from "../services/api";
 
 // ช่องในฟอร์มแก้ไขข้อมูลส่วนตัว (อีเมลมาจากบัญชีเข้าสู่ระบบ แก้ไม่ได้)
+//   ชื่อ / รหัส: ผู้ดูแลระบบกำหนด, เบอร์โทร: แก้ได้ทุกเมื่อ, ที่เหลือ: กรอกได้ 1 ครั้ง
 const PROFILE_FIELDS = [
-  { key: "name", label: "ชื่อ-นามสกุล", icon: UserRound, required: true },
-  { key: "staffId", label: "รหัสบุคลากร / รหัสนักศึกษา", icon: Contact },
+  { key: "name", label: "ชื่อ-นามสกุล", icon: UserRound },
+  { key: "staffId", label: "รหัสบุคลากร", icon: Contact },
+  { key: "studentId", label: "รหัสนักศึกษา", icon: Contact },
   { key: "phone", label: "เบอร์โทรศัพท์", icon: Phone, inputMode: "tel", placeholder: "เช่น 0812345678" },
-  { key: "faculty", label: "คณะ", icon: Building2, select: true },
-  { key: "department", label: "สาขาวิชา", icon: GraduationCap, select: true },
-  { key: "bankName", label: "ธนาคาร", icon: Landmark, placeholder: "เช่น ธนาคารกรุงไทย" },
+  { key: "faculty", label: "คณะ", icon: Building2, select: true, required: true },
+  { key: "department", label: "สาขาวิชา", icon: GraduationCap, select: true, required: true },
+  { key: "bankName", label: "ธนาคาร", icon: Landmark, placeholder: "เช่น ธนาคารกรุงไทย", required: true },
   {
     key: "bankAccount",
     label: "เลขบัญชีธนาคาร",
     icon: CreditCard,
     inputMode: "numeric",
     placeholder: "เลขบัญชี 10–15 หลัก",
+    required: true,
   },
 ];
 
@@ -116,6 +120,10 @@ export default function Profile({
   const [formErrors, setFormErrors] = useState({});
   // { type: "success" | "error", text }
   const [saveMessage, setSaveMessage] = useState(null);
+  const [saving, setSaving] = useState(false);
+  // บันทึกครั้งแรกต้องยืนยันว่าตรวจข้อมูลแล้ว (หลังบันทึกจะแก้ได้เฉพาะเบอร์โทร)
+  const [confirmed, setConfirmed] = useState(false);
+  const profileLocked = Boolean(user?.profileLocked);
 
   // ข้อความบันทึกสำเร็จหายเองหลัง 3 วินาที
   useEffect(() => {
@@ -128,6 +136,7 @@ export default function Profile({
     setForm(toForm(user));
     setFormErrors({});
     setSaveMessage(null);
+    setConfirmed(false);
     setEditing(true);
   };
 
@@ -154,10 +163,12 @@ export default function Profile({
     });
   };
 
-  const handleSaveProfile = (event) => {
+  const handleSaveProfile = async (event) => {
     event.preventDefault();
+    if (saving) return;
 
-    const errors = validateProfile(form, user);
+    const fields = getEditableProfileFields(user);
+    const errors = validateProfile(form, fields, { requireOnce: !profileLocked });
     setFormErrors(errors);
 
     if (Object.keys(errors).length > 0) {
@@ -168,20 +179,33 @@ export default function Profile({
       return;
     }
 
+    if (!profileLocked && !confirmed) {
+      setSaveMessage({
+        type: "error",
+        text: "กรุณาติ๊กยืนยันว่าตรวจสอบข้อมูลแล้วก่อนบันทึก",
+      });
+      return;
+    }
+
+    setSaving(true);
     try {
-      saveProfileEdits(user.username, form, user);
-      onUserUpdate?.(applyProfileEdits(user));
+      const serverUser = await saveMyProfile(toApiProfile(form, fields));
+      onUserUpdate?.(mergeServerProfile(user, serverUser));
       setEditing(false);
       setSaveMessage({
         type: "success",
-        text: "บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว",
+        text: profileLocked
+          ? "บันทึกเบอร์โทรศัพท์เรียบร้อยแล้ว"
+          : "บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว",
       });
     } catch (error) {
       console.error("Cannot save profile:", error);
       setSaveMessage({
         type: "error",
-        text: "ไม่สามารถบันทึกข้อมูลได้ กรุณาลองใหม่อีกครั้ง",
+        text: error?.message || "ไม่สามารถบันทึกข้อมูลได้ กรุณาลองใหม่อีกครั้ง",
       });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -512,17 +536,41 @@ export default function Profile({
               <button
                 type="button"
                 onClick={startEdit}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors hover:bg-[#D6E4F5]"
+                disabled={!user.profileLoaded && !user.isDevUser}
+                title={
+                  !user.profileLoaded && !user.isDevUser
+                    ? "กำลังโหลดข้อมูลส่วนตัว..."
+                    : undefined
+                }
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors hover:bg-[#D6E4F5] disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
                   background: C.tealSoft,
                   color: C.tealDark,
                 }}
               >
                 <Pencil size={13} />
-                แก้ไขข้อมูล
+                {profileLocked ? "แก้ไขเบอร์โทร" : "กรอกข้อมูลส่วนตัว"}
               </button>
             )}
           </div>
+
+          {/* บอกกติกาการแก้ไข: ยังไม่บันทึก = กรอกได้ 1 ครั้ง, บันทึกแล้ว = แก้ได้เฉพาะเบอร์โทร */}
+          {(user.profileLoaded || user.isDevUser) && (
+            <div
+              className="flex items-start gap-2 rounded-xl px-3 py-2.5 my-2 text-xs"
+              style={{
+                background: profileLocked ? "#F1F4F7" : STATUS_STYLE.Returned.bg,
+                color: profileLocked ? C.sub : STATUS_STYLE.Returned.fg,
+              }}
+            >
+              <AlertCircle size={15} className="shrink-0 mt-px" />
+              <span>
+                {profileLocked
+                  ? "บันทึกข้อมูลส่วนตัวแล้ว แก้ไขเองได้เฉพาะเบอร์โทรศัพท์ หากต้องการแก้ส่วนอื่นกรุณาติดต่อผู้ดูแลระบบ"
+                  : "กรุณากรอกคณะ สาขาวิชา และบัญชีธนาคาร (บันทึกได้ 1 ครั้ง หลังบันทึกแล้วแก้ไขเองได้เฉพาะเบอร์โทรศัพท์)"}
+              </span>
+            </div>
+          )}
 
           {saveMessage && (
             <div
@@ -558,8 +606,12 @@ export default function Profile({
                 ({ key, label, required, inputMode, placeholder, select }) => {
                   const isEditable = editableFields.has(key);
 
-                  // อาจารย์และ TA แก้ไขรหัส/คณะ/สาขา/ข้อมูลธนาคารเองไม่ได้ — แสดงแบบอ่านอย่างเดียว
+                  // ช่องที่ผู้ดูแลระบบกำหนด หรือบันทึกไปแล้ว — แสดงแบบอ่านอย่างเดียว
                   if (!isEditable) {
+                    // ไม่มีรหัสนักศึกษา/รหัสบุคลากร ก็ไม่ต้องแสดงช่องว่าง
+                    if ((key === "staffId" || key === "studentId") && !user[key]) {
+                      return null;
+                    }
                     const readOnlyValue =
                       key === "bankAccount"
                         ? maskBankAccount(user[key])
@@ -585,7 +637,9 @@ export default function Profile({
                           className="block text-[0.6875rem] mt-1"
                           style={{ color: C.sub }}
                         >
-                          สงวนสิทธิ์แก้ไขเฉพาะผู้ดูแลระบบ
+                          {["name", "staffId", "studentId"].includes(key)
+                            ? "ผู้ดูแลระบบเป็นผู้กำหนด"
+                            : "บันทึกแล้ว แก้ไขได้โดยผู้ดูแลระบบเท่านั้น"}
                         </span>
                       </div>
                     );
@@ -707,6 +761,27 @@ export default function Profile({
                 </span>
               </div>
 
+              {!profileLocked && (
+                <label
+                  className="flex items-start gap-2 rounded-xl px-3 py-2.5 text-xs cursor-pointer"
+                  style={{
+                    background: STATUS_STYLE.Returned.bg,
+                    color: STATUS_STYLE.Returned.fg,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={confirmed}
+                    onChange={(e) => setConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                  />
+                  <span>
+                    ฉันตรวจสอบข้อมูลแล้ว และเข้าใจว่าหลังบันทึกจะแก้ไขคณะ สาขาวิชา
+                    และบัญชีธนาคารเองไม่ได้ (ต้องติดต่อผู้ดูแลระบบ)
+                  </span>
+                </label>
+              )}
+
               <div className="flex gap-2 mt-2">
                 <button
                   type="button"
@@ -722,13 +797,14 @@ export default function Profile({
 
                 <button
                   type="submit"
-                  className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                  disabled={saving || (!profileLocked && !confirmed)}
+                  className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                   style={{
                     background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})`,
                   }}
                 >
                   <Save size={14} />
-                  บันทึก
+                  {saving ? "กำลังบันทึก..." : "บันทึก"}
                 </button>
               </div>
             </form>
@@ -740,11 +816,22 @@ export default function Profile({
                 value={user.name}
               />
 
-              <InfoRow
-                icon={Contact}
-                label="รหัสบุคลากร / รหัสนักศึกษา"
-                value={user.staffId}
-              />
+              {user.staffId || user.studentId ? (
+                <>
+                  {user.staffId && (
+                    <InfoRow icon={Contact} label="รหัสบุคลากร" value={user.staffId} />
+                  )}
+                  {user.studentId && (
+                    <InfoRow icon={Contact} label="รหัสนักศึกษา" value={user.studentId} />
+                  )}
+                </>
+              ) : (
+                <InfoRow
+                  icon={Contact}
+                  label="รหัสบุคลากร / รหัสนักศึกษา"
+                  value=""
+                />
+              )}
 
               <InfoRow
                 icon={Mail}

@@ -6,8 +6,12 @@
 //
 //   GET    /api/admin/users                      -> ผู้ใช้ Cognito + staff_roles / section_count ที่ซิงก์แล้ว
 //   POST   /api/admin/users                      -> สร้างบัญชี Cognito พร้อม role groups
+//          { email, name, roles, staff_id?, student_id? }  (สร้างแถว app_user ทันที)
 //   PUT    /api/admin/users/{user_id}/roles      -> แทนที่ role groups ที่ระบบจัดการ
-//   PATCH  /api/admin/users/{user_id}            -> แก้ชื่อแสดงผล
+//   PATCH  /api/admin/users/{user_id}            -> แก้ชื่อแสดงผล และ/หรือข้อมูลส่วนตัว
+//          { name?, staff_id?, student_id?, phone?, faculty?, department?,
+//            bank_name?, bank_account_no?, profile_locked? }
+//          profile_locked = false ปลดล็อกให้ผู้ใช้กรอกข้อมูลส่วนตัวได้อีก 1 ครั้ง
 //   PUT    /api/admin/users/{user_id}/status      -> เปิด/ปิดบัญชี
 //   POST   /api/admin/users/{user_id}/invitation -> ส่งคำเชิญใหม่
 //   POST   /api/admin/periods                    -> เพิ่มรอบการยื่นใน claim_period
@@ -57,7 +61,8 @@ import {
   rolesFromGroups,
   wouldRemoveLastAdmin,
 } from "./roleGroups.mjs";
-import { normalizeNewUser, normalizeUserName } from "./userAccounts.mjs";
+import { nameAttributes, normalizeNewUser, normalizeUserName } from "./userAccounts.mjs";
+import { ADMIN_FIELDS, normalizeProfileFields, toProfile } from "./userProfile.mjs";
 import { normalizePeriodCreate, normalizePeriodPatch } from "./periods.mjs";
 import {
   normalizeCompTypeCreate,
@@ -102,6 +107,8 @@ async function cognitoRequest(command) {
       "Cognito request failed:",
       cause.name,
       cause.$metadata?.httpStatusCode,
+      command.constructor?.name,
+      cause.message,
     );
     const error = new Error("Cognito request failed", { cause });
     error.cognitoError = true;
@@ -175,7 +182,7 @@ export const handler = async (event) => {
         return await createUser(body, claims.sub);
       }
       if (parts.length === 2 && event.httpMethod === "PATCH") {
-        return await updateUserName(parts[1], body, claims.sub);
+        return await updateUserAccount(parts[1], body, claims.sub);
       }
       if (parts.length === 3 && parts[2] === "roles" && event.httpMethod === "PUT") {
         return await updateUserRoles(parts[1], body, claims.sub);
@@ -258,6 +265,10 @@ export const handler = async (event) => {
     }
 
     console.error("DB error:", err.code, err.message);
+    if (err.code === "23505" && err.constraint === "idx_app_user_staff_id")
+      return respond(409, { message: "รหัสบุคลากรนี้ถูกใช้กับผู้ใช้อื่นแล้ว" });
+    if (err.code === "23505" && err.constraint === "idx_app_user_student_id")
+      return respond(409, { message: "รหัสนักศึกษานี้ถูกใช้กับผู้ใช้อื่นแล้ว" });
     if (err.code === "23505")
       return respond(409, { message: "ข้อมูลซ้ำกับที่มีอยู่แล้ว" });
     if (err.code === "23503")
@@ -277,6 +288,8 @@ async function listUsers() {
             u.username,
             u.name,
             u.created_at,
+            u.staff_id, u.student_id, u.phone, u.faculty, u.department,
+            u.bank_name, u.bank_account_no, u.profile_completed_at,
             COALESCE(array_agg(DISTINCT ss.role) FILTER (WHERE ss.role IS NOT NULL), '{}')
                                               AS staff_roles,     -- INSTRUCTOR / TA
             count(DISTINCT ss.section_id)::int AS section_count
@@ -324,6 +337,7 @@ async function listUsers() {
        enabled: cognitoUser.Enabled !== false,
        user_status: cognitoUser.UserStatus ?? "UNKNOWN",
        synced: Boolean(appUser),
+       profile: toProfile(appUser),
       };
     })
     .filter(Boolean)
@@ -427,6 +441,14 @@ async function createUser(body, actorSub) {
       message: "ต้องระบุอีเมล ชื่อ 2-100 ตัวอักษร และอย่างน้อยหนึ่งบทบาท",
     });
   }
+  // รหัสบุคลากร / รหัสนักศึกษา ผู้ดูแลกำหนดตอนสร้างบัญชี (ไม่บังคับ)
+  const ids = normalizeProfileFields(body, ["staff_id", "student_id"]);
+  if (Object.keys(ids.errors).length) {
+    return respond(400, {
+      message: Object.values(ids.errors)[0],
+      errors: ids.errors,
+    });
+  }
 
   const existing = await pool.query(
     "SELECT 1 FROM app_user WHERE lower(username) = lower($1) LIMIT 1",
@@ -444,7 +466,7 @@ async function createUser(body, actorSub) {
         MessageAction: "SUPPRESS",
         UserAttributes: [
           { Name: "email", Value: account.email },
-          { Name: "name", Value: account.name },
+          ...nameAttributes(account.name),
         ],
         UserPoolId: userPoolId,
         Username: account.email,
@@ -467,6 +489,20 @@ async function createUser(body, actorSub) {
         }),
       );
     }
+
+    // สร้างแถว app_user ทันที เพื่อเก็บรหัสบุคลากร/นักศึกษา ก่อนผู้ใช้ล็อกอินครั้งแรก
+    // (POST /api/auth/me ของผู้ใช้จะ upsert แถวเดียวกันด้วย cognito_sub)
+    await pool.query(
+      `INSERT INTO app_user (cognito_sub, username, name, staff_id, student_id)
+       VALUES ($1::uuid, $2, $3, $4, $5)`,
+      [
+        userId,
+        account.email,
+        account.name,
+        ids.values.staff_id ?? null,
+        ids.values.student_id ?? null,
+      ],
+    );
   } catch (error) {
     if (createdUser?.Username) {
       try {
@@ -499,7 +535,8 @@ async function createUser(body, actorSub) {
         DesiredDeliveryMediums: ["EMAIL"],
         MessageAction: "RESEND",
         UserPoolId: userPoolId,
-        Username: createdUser.Username,
+        // pool ใช้อีเมลเป็นชื่อผู้ใช้ (UsernameAttributes = email): RESEND ต้องส่งอีเมล ไม่ใช่ Username (UUID)
+        Username: account.email,
       }),
     );
   } catch (error) {
@@ -525,56 +562,113 @@ async function createUser(body, actorSub) {
     email: account.email,
     name: account.name,
     roles: account.roles,
+    staff_id: ids.values.staff_id ?? null,
+    student_id: ids.values.student_id ?? null,
     invitation_sent: true,
   });
 }
 
-async function updateUserName(rawUserId, body, actorSub) {
+// PATCH /api/admin/users/{user_id}
+//   แก้ชื่อ (Cognito + app_user) และ/หรือข้อมูลส่วนตัวใน app_user
+//   ผู้ใช้ที่ยังไม่เคยล็อกอินอาจยังไม่มีแถว app_user -> upsert ให้
+async function updateUserAccount(rawUserId, body, actorSub) {
   const userId = String(rawUserId ?? "");
-  const name = normalizeUserName(body.name);
   if (!UUID_RE.test(userId)) {
     return respond(400, { message: "รหัสผู้ใช้ไม่ถูกต้อง" });
   }
-  if (!name) {
+
+  const hasName = body.name !== undefined;
+  const name = hasName ? normalizeUserName(body.name) : null;
+  if (hasName && !name) {
     return respond(400, { message: "ชื่อต้องมีความยาว 2-100 ตัวอักษร" });
+  }
+
+  const { values, errors } = normalizeProfileFields(body, ADMIN_FIELDS);
+  if (Object.keys(errors).length) {
+    return respond(400, { message: Object.values(errors)[0], errors });
+  }
+
+  if (body.profile_locked !== undefined && typeof body.profile_locked !== "boolean") {
+    return respond(400, { message: "สถานะการล็อกข้อมูลส่วนตัวไม่ถูกต้อง" });
+  }
+  const hasLock = typeof body.profile_locked === "boolean";
+  const fields = Object.keys(values);
+  if (!hasName && !fields.length && !hasLock) {
+    return respond(400, { message: "ไม่มีข้อมูลที่จะแก้ไข" });
   }
 
   const cognitoUser = await findCognitoUserBySub(userId);
   if (!cognitoUser?.Username) {
     return respond(404, { message: "ไม่พบผู้ใช้ใน Cognito" });
   }
-
-  await cognitoRequest(
-    new AdminUpdateUserAttributesCommand({
-      UserAttributes: [{ Name: "name", Value: name }],
-      UserPoolId: userPoolId,
-      Username: cognitoUser.Username,
-    }),
+  const attributes = Object.fromEntries(
+    (cognitoUser.Attributes ?? []).map(({ Name, Value }) => [Name, Value]),
   );
+  const username = attributes.email || cognitoUser.Username;
+  const dbName = name ?? attributes.name ?? username;
 
-  try {
-    await pool.query(
-      `UPDATE app_user
-          SET name = $1, synced_at = now()
-        WHERE cognito_sub = $2::uuid`,
-      [name, userId],
+  // $1 sub, $2 username, $3 name แล้วต่อด้วยช่องข้อมูลส่วนตัว (ชื่อคอลัมน์มาจาก ADMIN_FIELDS เท่านั้น)
+  const insertCols = ["cognito_sub", "username", "name", ...fields];
+  const insertVals = ["$1::uuid", "$2", "$3", ...fields.map((_, i) => `$${i + 4}`)];
+  const updates = ["synced_at = now()", ...fields.map((f) => `${f} = EXCLUDED.${f}`)];
+  if (hasName) updates.push("name = EXCLUDED.name");
+  if (hasLock) {
+    insertCols.push("profile_completed_at");
+    insertVals.push(body.profile_locked ? "now()" : "NULL");
+    updates.push(
+      body.profile_locked
+        ? "profile_completed_at = COALESCE(app_user.profile_completed_at, now())"
+        : "profile_completed_at = NULL",
     );
+  }
+
+  const client = await pool.connect();
+  let row;
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(
+      `INSERT INTO app_user (${insertCols.join(", ")})
+       VALUES (${insertVals.join(", ")})
+       ON CONFLICT (cognito_sub) DO UPDATE SET ${updates.join(", ")}
+       RETURNING name, staff_id, student_id, phone, faculty, department,
+                 bank_name, bank_account_no, profile_completed_at`,
+      [userId, username, dbName, ...fields.map((f) => values[f])],
+    );
+    row = result.rows[0];
+
+    // Cognito เป็นต้นทางของชื่อใน token — แก้หลัง DB ผ่าน ถ้า Cognito พลาดให้ rollback DB
+    if (hasName) {
+      await cognitoRequest(
+        new AdminUpdateUserAttributesCommand({
+          UserAttributes: nameAttributes(name),
+          UserPoolId: userPoolId,
+          Username: cognitoUser.Username,
+        }),
+      );
+    }
+    await client.query("COMMIT");
   } catch (error) {
-    console.error("Could not sync admin-edited name to app_user:", error.code);
-    return respond(502, {
-      message:
-        "แก้ชื่อใน Cognito แล้ว แต่ซิงก์ฐานข้อมูลไม่สำเร็จ กรุณาโหลดข้อมูลใหม่และตรวจสอบอีกครั้ง",
-    });
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
   }
 
   console.info(
     JSON.stringify({
-      event: "admin.user.name_updated",
+      event: "admin.user.profile_updated",
       actor_sub: actorSub,
       target_sub: userId,
+      name_changed: hasName,
+      fields,
+      profile_locked: hasLock ? body.profile_locked : undefined,
     }),
   );
-  return respond(200, { user_id: userId, name });
+  return respond(200, {
+    user_id: userId,
+    name: row.name,
+    profile: toProfile(row),
+  });
 }
 
 async function withAdminMutationLock(operation) {
@@ -675,7 +769,10 @@ async function resendUserInvitation(rawUserId, actorSub) {
       DesiredDeliveryMediums: ["EMAIL"],
       MessageAction: "RESEND",
       UserPoolId: userPoolId,
-      Username: cognitoUser.Username,
+      // pool ใช้อีเมลเป็นชื่อผู้ใช้: RESEND ต้องส่งอีเมล (Username ใน Cognito เป็น UUID)
+      Username:
+        cognitoUser.Attributes?.find(({ Name }) => Name === "email")?.Value ??
+        cognitoUser.Username,
     }),
   );
   console.info(
