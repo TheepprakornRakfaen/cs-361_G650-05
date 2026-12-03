@@ -382,8 +382,14 @@ export const handler = async (event = {}) => {
     // Detect migration records whose SQL files are missing.
     const availableFiles = new Set(files);
 
+    // payload { "action": "apply", "ignoreMissing": ["xxx.sql"] } = ยอมรับเป็นรายไฟล์ว่าไฟล์นี้
+    // เคยถูก apply (จาก branch อื่น) และไม่มีใน repo นี้ — ไม่แก้/ไม่ลบ record ใน schema_migrations
+    const ignoreMissing = new Set(
+      Array.isArray(event.ignoreMissing) ? event.ignoreMissing : []
+    );
+
     const missingFiles = [...done.keys()].filter(
-      (name) => !availableFiles.has(name)
+      (name) => !availableFiles.has(name) && !ignoreMissing.has(name)
     );
 
     if (missingFiles.length > 0) {

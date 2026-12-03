@@ -31,7 +31,12 @@
 - ⚠️ คำขอที่อนุมัติแล้วยังไม่เปลี่ยนเป็น "จ่ายเงินแล้ว" อัตโนมัติ (Known Issue)
 
 ### 6.3 Reliability — Reliability Pillar
-⏳ ใส่ผลจาก V7-05 (API/Lambda error, timeout, retry)
+
+ตรวจสอบความทนทานต่อ Error, Timeout, DB/Service Failure และ Request ซ้ำ เมื่อ 3 ธ.ค. 2569 ([V7-05_Reliability.md](V7-05_Reliability.md))
+- **API จริง**: ทดสอบ CORS preflight, 401 พร้อม CORS header (`GatewayResponses`), route ไม่มีอยู่จริง และยิงพร้อมกัน 10 request ผ่าน **11/11** (`qa/reliability/results-live.md`) [E22]
+- **Frontend error & retry**: ทดสอบ 401/403/500/502/504, network error, `lookupCache` recovery หลังล้มเหลว, GET deduplication, และ partial failure / stage-aware retry ของหลักฐาน ผ่าน **40/40** (`npm test`) [E11]
+- **Backend Lambda & DB integrity**: ทดสอบ Lambda ทั้ง 7 ตัวภายใต้ DB `ETIMEDOUT`, `pool.on("error")`, `ROLLBACK` กลาง transaction (รวม `batchReviewPass` แบบ all-or-nothing), duplicate request (`409` / idempotent `AUTO_PAY`), S3 failure, และ Cognito compensating rollback ผ่าน **10/10** (`qa/reliability/lambda-reliability.test.mjs`) [E22]
+- **ข้อที่พบและแก้ไข**: แก้ `ClaimCRUDUser` ที่ `pool.connect()` อยู่นอก `try/catch` (รอ deploy), เพิ่ม double-click guard ปุ่มบันทึกร่างใน `CreateClaim.jsx`, และแก้ป้ายสำเร็จเท็จเมื่อนำเข้า CSV ล้มเหลวทั้งหมดใน `AdminManagement.jsx` ส่วนการยิง API ตรงพร้อมกันกับข้อจำกัด RDS บน Learner Lab บันทึกเป็น Known Issue
 
 ---
 
@@ -59,5 +64,6 @@
 | E18 | Regression checklist | `docs/testing/V7-07_Regression.md` | ✅ |
 | E19 | Final acceptance checklist | `docs/testing/V7-09_Acceptance.md` | ✅ |
 | E20 | รายการ bug ที่พบระหว่าง V7 (Cognito 400, หน้าค้างโหลด, นำเข้า CSV จำลอง, ADMIN เปิดหลักฐานได้, ค่าตั้งเก็บในเบราว์เซอร์) | `docs/testing/V7-07_Regression.md` | ✅ |
+| E22 | ผลทดสอบ Reliability & Availability (V7-05: live API, Lambda rollback/failure, frontend error/retry) | `docs/testing/V7-05_Reliability.md`, `qa/reliability/` | ✅ |
 
 

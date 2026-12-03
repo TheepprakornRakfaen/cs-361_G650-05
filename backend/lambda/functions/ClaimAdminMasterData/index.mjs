@@ -10,6 +10,11 @@
 //   PATCH  /api/admin/users/{user_id}            -> แก้ชื่อแสดงผล
 //   PUT    /api/admin/users/{user_id}/status      -> เปิด/ปิดบัญชี
 //   POST   /api/admin/users/{user_id}/invitation -> ส่งคำเชิญใหม่
+//   POST   /api/admin/periods                    -> เพิ่มรอบการยื่นใน claim_period
+//          { term_id, month, open_at, close_at, status?, section_ids? }
+//          section_ids = section ที่เปิดให้เบิกในรอบนี้ (ว่าง/ไม่ส่ง = ทุก section ในภาค)
+//   PATCH  /api/admin/periods/{id}               -> แก้ไขวันเปิด-ปิด / สถานะรอบ / section_ids
+//   DELETE /api/admin/periods/{id}               -> ลบรอบ (ต้องยังไม่มีคำขอเบิกอ้างถึง)
 //   POST   /api/admin/sections                   -> เพิ่ม section (สร้าง/อัปเดต course ตาม code)
 //          { course_code, course_name_th, course_name_en?, term_id, section_no }
 //   DELETE /api/admin/sections/{id}              -> ลบ section (ต้องไม่มีคำขอเบิกอ้างถึง)
@@ -45,6 +50,7 @@ import {
   wouldRemoveLastAdmin,
 } from "./roleGroups.mjs";
 import { normalizeNewUser, normalizeUserName } from "./userAccounts.mjs";
+import { normalizePeriodCreate, normalizePeriodPatch } from "./periods.mjs";
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -157,6 +163,18 @@ export const handler = async (event) => {
         event.httpMethod === "POST"
       ) {
         return await resendUserInvitation(parts[1], claims.sub);
+      }
+    }
+
+    if (parts[0] === "periods") {
+      if (event.httpMethod === "POST" && parts.length === 1) {
+        return await createPeriod(body, claims.sub);
+      }
+      if (event.httpMethod === "PATCH" && parts.length === 2) {
+        return await updatePeriod(parts[1], body, claims.sub);
+      }
+      if (event.httpMethod === "DELETE" && parts.length === 2) {
+        return await deletePeriod(parts[1], claims.sub);
       }
     }
 
@@ -867,4 +885,217 @@ async function removeStaff(body) {
     [sectionId, userId],
   );
   return respond(200, { deleted: { section_id: sectionId, user_id: userId } });
+}
+
+// ---------------------------------------------------------------------
+// POST /api/admin/periods
+// ---------------------------------------------------------------------
+async function createPeriod(body, actorSub) {
+  const parsed = normalizePeriodCreate(body);
+  if (parsed.error) {
+    return respond(400, { message: parsed.error });
+  }
+  const { term_id, month, open_at, close_at, status, section_ids } = parsed.data;
+
+  const termRes = await pool.query(
+    "SELECT id, semester || '/' || year AS term_label FROM academic_term WHERE id = $1",
+    [term_id],
+  );
+  if (!termRes.rowCount) {
+    return respond(400, { message: "ไม่พบภาคการศึกษาที่เลือก" });
+  }
+
+  // section ที่เลือกต้องอยู่ในภาคเดียวกับรอบ
+  if (section_ids.length) {
+    const ok = await pool.query(
+      "SELECT count(*)::int AS n FROM section WHERE id = ANY($1::int[]) AND term_id = $2",
+      [section_ids, term_id],
+    );
+    if (ok.rows[0].n !== section_ids.length) {
+      return respond(400, { message: "มี section ที่ไม่อยู่ในภาคการศึกษาที่เลือก" });
+    }
+  }
+
+  const client = await pool.connect();
+  let rows;
+  try {
+    await client.query("BEGIN");
+    ({ rows } = await client.query(
+      `INSERT INTO claim_period (term_id, month, open_at, close_at, status)
+       VALUES ($1, $2, $3::timestamptz, $4::timestamptz, $5::smallint)
+       RETURNING id,
+                 term_id,
+                 month,
+                 open_at,
+                 close_at,
+                 status,
+                 (status = 1 AND now() BETWEEN open_at AND close_at) AS is_open_now`,
+      [term_id, month, open_at, close_at, status],
+    ));
+    if (section_ids.length) {
+      await client.query(
+        `INSERT INTO claim_period_section (period_id, section_id)
+         SELECT $1, unnest($2::int[])`,
+        [rows[0].id, section_ids],
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.code === "23505") {
+      return respond(409, { message: "ภาคการศึกษานี้มีรอบของเดือนนี้อยู่แล้ว" });
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  const period = {
+    ...rows[0],
+    term_label: termRes.rows[0].term_label,
+    section_ids,
+  };
+  console.info(
+    JSON.stringify({
+      event: "admin.period.created",
+      section_count: section_ids.length,
+      actor_sub: actorSub,
+      period_id: period.id,
+      term_id,
+      month,
+      status,
+    }),
+  );
+  return respond(201, { period });
+}
+
+// ---------------------------------------------------------------------
+// PATCH /api/admin/periods/{id}
+// ---------------------------------------------------------------------
+async function updatePeriod(rawId, body, actorSub) {
+  const periodId = toInt(rawId);
+  if (!periodId) {
+    return respond(400, { message: "period_id ไม่ถูกต้อง" });
+  }
+
+  const currentRes = await pool.query(
+    `SELECT p.id, p.term_id, t.semester || '/' || t.year AS term_label,
+            p.month, p.open_at, p.close_at, p.status
+       FROM claim_period p
+       JOIN academic_term t ON t.id = p.term_id
+      WHERE p.id = $1`,
+    [periodId],
+  );
+  if (!currentRes.rowCount) {
+    return respond(404, { message: "ไม่พบรอบการยื่นนี้" });
+  }
+
+  const current = currentRes.rows[0];
+  const parsed = normalizePeriodPatch(body, current);
+  if (parsed.error) {
+    return respond(400, { message: parsed.error });
+  }
+
+  const { open_at, close_at, status, section_ids } = parsed.data;
+
+  if (section_ids && section_ids.length) {
+    const ok = await pool.query(
+      "SELECT count(*)::int AS n FROM section WHERE id = ANY($1::int[]) AND term_id = $2",
+      [section_ids, current.term_id],
+    );
+    if (ok.rows[0].n !== section_ids.length) {
+      return respond(400, { message: "มี section ที่ไม่อยู่ในภาคการศึกษาของรอบนี้" });
+    }
+  }
+
+  const client = await pool.connect();
+  let rows;
+  try {
+    await client.query("BEGIN");
+    ({ rows } = await client.query(
+      `UPDATE claim_period
+          SET open_at = $2::timestamptz,
+              close_at = $3::timestamptz,
+              status = $4::smallint
+        WHERE id = $1
+        RETURNING id,
+                  term_id,
+                  month,
+                  open_at,
+                  close_at,
+                  status,
+                  (status = 1 AND now() BETWEEN open_at AND close_at) AS is_open_now`,
+      [periodId, open_at, close_at, status],
+    ));
+    if (section_ids) {
+      await client.query("DELETE FROM claim_period_section WHERE period_id = $1", [periodId]);
+      if (section_ids.length) {
+        await client.query(
+          `INSERT INTO claim_period_section (period_id, section_id)
+           SELECT $1, unnest($2::int[])`,
+          [periodId, section_ids],
+        );
+      }
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  const sectionRes = await pool.query(
+    "SELECT section_id FROM claim_period_section WHERE period_id = $1 ORDER BY section_id",
+    [periodId],
+  );
+  const period = {
+    ...rows[0],
+    term_label: current.term_label,
+    section_ids: sectionRes.rows.map((r) => r.section_id),
+  };
+  console.info(
+    JSON.stringify({
+      event: "admin.period.updated",
+      actor_sub: actorSub,
+      period_id: period.id,
+      status,
+    }),
+  );
+  return respond(200, { period });
+}
+
+// ---------------------------------------------------------------------
+// DELETE /api/admin/periods/{id}
+// ---------------------------------------------------------------------
+async function deletePeriod(rawId, actorSub) {
+  const periodId = toInt(rawId);
+  if (!periodId) {
+    return respond(400, { message: "period_id ไม่ถูกต้อง" });
+  }
+
+  const used = await pool.query(
+    "SELECT 1 FROM claim WHERE period_id = $1 LIMIT 1",
+    [periodId],
+  );
+  if (used.rowCount) {
+    return respond(409, { message: "รอบนี้มีคำขอเบิกแล้ว ลบไม่ได้" });
+  }
+
+  const { rowCount } = await pool.query(
+    "DELETE FROM claim_period WHERE id = $1",
+    [periodId],
+  );
+  if (!rowCount) {
+    return respond(404, { message: "ไม่พบรอบการยื่นนี้" });
+  }
+
+  console.info(
+    JSON.stringify({
+      event: "admin.period.deleted",
+      actor_sub: actorSub,
+      period_id: periodId,
+    }),
+  );
+  return respond(200, { deleted: periodId });
 }

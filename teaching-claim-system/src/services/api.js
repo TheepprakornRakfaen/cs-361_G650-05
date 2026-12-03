@@ -421,6 +421,25 @@ export function resendAdminUserInvitation(userId) {
   );
 }
 
+// { term_id, month, open_at, close_at, status } → { period }
+export function createAdminPeriod(payload) {
+  return apiRequest("/api/admin/periods", { method: "POST", body: payload });
+}
+
+// { open_at?, close_at?, status? } → { period }
+export function updateAdminPeriod(periodId, payload) {
+  return apiRequest(`/api/admin/periods/${encodeURIComponent(periodId)}`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function deleteAdminPeriod(periodId) {
+  return apiRequest(`/api/admin/periods/${encodeURIComponent(periodId)}`, {
+    method: "DELETE",
+  });
+}
+
 // { course_code, course_name_th, course_name_en, term_id, section_no } → { section_id }
 export function createSection(payload) {
   return apiRequest("/api/admin/sections", { method: "POST", body: payload });

@@ -797,11 +797,35 @@ export async function devMockRequest(path, options = {}) {
 
     case "period": {
       const termId = url.searchParams.get("term_id");
-      return {
-        periods: clone(
-          PERIODS.filter((p) => !termId || String(p.term_id) === termId),
-        ),
-      };
+      const all = url.searchParams.get("all") === "true";
+      const limitParam = url.searchParams.get("limit");
+      const offsetParam = Number(url.searchParams.get("offset") || 0);
+      const nowMs = Date.now();
+      const enriched = PERIODS.map((p) => {
+        const term = TERMS.find((t) => t.id === Number(p.term_id));
+        const openMs = Date.parse(p.open_at);
+        const closeMs = Date.parse(p.close_at);
+        return {
+          ...p,
+          term_label: term ? `${term.semester}/${term.year}` : "",
+          is_open_now: p.status === 1 && nowMs >= openMs && nowMs <= closeMs,
+        };
+      })
+        .filter((p) => (!termId || String(p.term_id) === termId) && (all || p.is_open_now))
+        .sort((a, b) => Date.parse(b.open_at) - Date.parse(a.open_at) || b.id - a.id);
+
+      if (limitParam !== null) {
+        const limit = Number(limitParam);
+        const sliced = enriched.slice(offsetParam, offsetParam + limit);
+        return {
+          count: sliced.length,
+          total: enriched.length,
+          limit,
+          offset: offsetParam,
+          periods: clone(sliced),
+        };
+      }
+      return { count: enriched.length, periods: clone(enriched) };
     }
 
     case "compensation-types":
@@ -812,9 +836,80 @@ export async function devMockRequest(path, options = {}) {
       return { courses: !termId || termId === "3" ? clone(COURSES) : [] };
     }
 
-    // POST /api/admin/sections (เหมือน ClaimAdminMasterData) — เพิ่ม section ในข้อมูลจำลอง
+    // POST /api/admin/sections | /api/admin/periods (เหมือน ClaimAdminMasterData)
     case "admin": {
       requirePermission(user, P.SETTINGS_MANAGE);
+      if (id === "periods") {
+        if (method === "POST") {
+          const termId = Number(body?.term_id);
+          const month = Number(body?.month);
+          const openAt = Date.parse(body?.open_at);
+          const closeAt = Date.parse(body?.close_at);
+          const status = body?.status === undefined ? 1 : Number(body.status);
+          const term = TERMS.find((t) => t.id === termId);
+          if (!term) throw error(400, "ไม่พบภาคการศึกษาที่เลือก");
+          if (!Number.isInteger(month) || month < 1 || month > 12) {
+            throw error(400, "เดือนของรอบต้องอยู่ระหว่าง 1 ถึง 12");
+          }
+          if (!Number.isFinite(openAt) || !Number.isFinite(closeAt) || openAt >= closeAt) {
+            throw error(400, "วันเวลาปิดรับต้องอยู่หลังวันเวลาเปิดรับ");
+          }
+          if (PERIODS.some((p) => p.term_id === termId && p.month === month)) {
+            throw error(409, "ภาคการศึกษานี้มีรอบของเดือนนี้อยู่แล้ว");
+          }
+          const periodId = Math.max(0, ...PERIODS.map((p) => p.id)) + 1;
+          const created = {
+            id: periodId,
+            term_id: termId,
+            month,
+            status: status === 1 ? 1 : 0,
+            open_at: new Date(openAt).toISOString(),
+            close_at: new Date(closeAt).toISOString(),
+          };
+          PERIODS.push(created);
+          return {
+            period: {
+              ...clone(created),
+              term_label: `${term.semester}/${term.year}`,
+              is_open_now: created.status === 1 && Date.now() >= openAt && Date.now() <= closeAt,
+            },
+          };
+        }
+
+        const periodId = Number(sub);
+        const target = PERIODS.find((p) => p.id === periodId);
+        if (method === "PATCH") {
+          if (!target) throw error(404, "ไม่พบรอบการยื่นนี้");
+          const openAt = body?.open_at !== undefined ? Date.parse(body.open_at) : Date.parse(target.open_at);
+          const closeAt = body?.close_at !== undefined ? Date.parse(body.close_at) : Date.parse(target.close_at);
+          const status = body?.status !== undefined ? Number(body.status) : target.status;
+          if (!Number.isFinite(openAt) || !Number.isFinite(closeAt) || openAt >= closeAt) {
+            throw error(400, "วันเวลาปิดรับต้องอยู่หลังวันเวลาเปิดรับ");
+          }
+          target.open_at = new Date(openAt).toISOString();
+          target.close_at = new Date(closeAt).toISOString();
+          target.status = status === 1 ? 1 : 0;
+          const term = TERMS.find((t) => t.id === target.term_id);
+          return {
+            period: {
+              ...clone(target),
+              term_label: term ? `${term.semester}/${term.year}` : "",
+              is_open_now: target.status === 1 && Date.now() >= openAt && Date.now() <= closeAt,
+            },
+          };
+        }
+
+        if (method === "DELETE") {
+          if (!target) throw error(404, "ไม่พบรอบการยื่นนี้");
+          if (claims.some((c) => Number(c.period_id) === periodId)) {
+            throw error(409, "รอบนี้มีคำขอเบิกแล้ว ลบไม่ได้");
+          }
+          const idx = PERIODS.findIndex((p) => p.id === periodId);
+          if (idx > -1) PERIODS.splice(idx, 1);
+          return { deleted: periodId };
+        }
+      }
+
       if (id === "sections" && method === "POST") {
         const code = String(body?.course_code || "").trim().toUpperCase();
         const sectionNo = String(body?.section_no || "").trim();
