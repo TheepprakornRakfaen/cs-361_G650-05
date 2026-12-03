@@ -764,6 +764,10 @@ function autoPayApproved() {
 }
 
 // ประเภทค่าตอบแทน ตรงกับ seed ใน docs/database/migrations/002_seed.sql
+// กฎ/การตั้งค่าระบบ (เหมือนตาราง system_setting key = 'rules')
+const MOCK_SETTINGS = {};
+let MOCK_SETTINGS_AT = null;
+
 const COMPENSATION_TYPES = [
   { id: 1, code: "TEACHING", name: "ค่าตอบแทนอาจารย์ผู้สอนบรรยาย", hourly_rate: 600 },
   { id: 2, code: "SPECIAL_LECTURER", name: "ค่าตอบแทนอาจารย์พิเศษภายนอก", hourly_rate: 900 },
@@ -838,7 +842,52 @@ export async function devMockRequest(path, options = {}) {
 
     // POST /api/admin/sections | /api/admin/periods (เหมือน ClaimAdminMasterData)
     case "admin": {
+      // กฎ/การตั้งค่า: ทุกบทบาทอ่านได้ แก้ได้เฉพาะผู้ดูแล (เหมือน ClaimAdminMasterData)
+      if (id === "settings" && method === "GET") {
+        return { rules: clone(MOCK_SETTINGS), updated_at: MOCK_SETTINGS_AT };
+      }
       requirePermission(user, P.SETTINGS_MANAGE);
+      if (id === "settings" && method === "PUT") {
+        Object.assign(MOCK_SETTINGS, body?.rules || {});
+        delete MOCK_SETTINGS.updatedAt;
+        MOCK_SETTINGS_AT = new Date().toISOString();
+        return { rules: clone(MOCK_SETTINGS), updated_at: MOCK_SETTINGS_AT };
+      }
+      if (id === "compensation-types") {
+        if (method === "POST") {
+          const code = String(body?.code || "").trim().toUpperCase();
+          if (!/^[A-Z][A-Z0-9_]{1,39}$/.test(code)) throw error(400, "รหัสต้องเป็นตัวอักษรภาษาอังกฤษตัวใหญ่ ตัวเลข หรือ _");
+          if (!String(body?.name || "").trim()) throw error(400, "กรุณาระบุชื่อประเภทค่าตอบแทน");
+          if (COMPENSATION_TYPES.some((t) => t.code === code)) throw error(409, `รหัส ${code} มีอยู่แล้ว`);
+          const type = { id: Math.max(0, ...COMPENSATION_TYPES.map((t) => t.id)) + 1, code, name: body.name.trim(), hourly_rate: Number(body.hourly_rate) || 0 };
+          COMPENSATION_TYPES.push(type);
+          return { type: clone(type) };
+        }
+        const target = COMPENSATION_TYPES.find((t) => t.id === Number(sub));
+        if (!target) throw error(404, "ไม่พบประเภทค่าตอบแทนนี้");
+        if (method === "PATCH") {
+          if (body?.name !== undefined) target.name = String(body.name).trim();
+          if (body?.hourly_rate !== undefined) target.hourly_rate = Number(body.hourly_rate);
+          return { type: clone(target) };
+        }
+        if (method === "DELETE") {
+          // คำขอจำลองใช้ type_id แบบข้อความ ถือว่าทุกคำขอใช้ประเภทแรก (TEACHING)
+          if (claims.some((c) => Number(c.type_id) === target.id) || (target.id === 1 && claims.length)) {
+            throw error(409, "มีคำขอเบิกใช้ประเภทนี้แล้ว ลบไม่ได้ (แก้ชื่อหรืออัตราแทนได้)");
+          }
+          COMPENSATION_TYPES.splice(COMPENSATION_TYPES.indexOf(target), 1);
+          return { deleted: target.id };
+        }
+      }
+      if (id === "terms" && method === "POST") {
+        const year = Number(body?.year);
+        const semester = Number(body?.semester);
+        if (TERMS.some((t) => t.year === year && t.semester === semester)) throw error(409, `ภาค ${semester}/${year} มีอยู่แล้ว`);
+        if (!body?.start_date || !body?.end_date || body.end_date <= body.start_date) throw error(400, "วันสิ้นสุดภาคต้องหลังวันเริ่มภาค");
+        const term = { id: Math.max(0, ...TERMS.map((t) => t.id)) + 1, year, semester, label: `${semester}/${year}`, start_date: body.start_date, end_date: body.end_date };
+        TERMS.unshift(term);
+        return { term: clone(term) };
+      }
       if (id === "periods") {
         if (method === "POST") {
           const termId = Number(body?.term_id);

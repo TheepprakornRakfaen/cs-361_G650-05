@@ -55,6 +55,7 @@ import useEscalations from "./hooks/useEscalations";
 
 import {
   syncCurrentUser,
+  getSystemSettings,
   getTerms,
   getPeriods,
   clearApiCache,
@@ -67,6 +68,7 @@ import {
   resubmitClaim,
   AUTH_EXPIRED_EVENT,
 } from "./services/api";
+import { saveSystemRules } from "./data/rulesConfig";
 
 import { uploadAndRegisterEvidence } from "./services/evidence";
 
@@ -659,6 +661,13 @@ export default function App() {
       userSyncRef.current = syncCurrentUser().catch((error) => {
         console.error("User sync failed:", error);
       });
+
+      // กฎ/การตั้งค่าที่ผู้ดูแลบันทึกไว้ใน DB → เก็บไว้ในเครื่อง ให้ตรวจความผิดปกติและรายงานใช้ค่าเดียวกันทุกเครื่อง
+      getSystemSettings()
+        .then((data) => {
+          if (data?.rules) saveSystemRules(data.rules);
+        })
+        .catch(() => {});
 
       /*
        * Sync, Claims และ Terms โหลดพร้อมกันได้
@@ -1672,6 +1681,7 @@ export default function App() {
             user={currentUser}
             claims={queueClaims}
             onReload={loadReviewClaims}
+            onReloadTerms={loadTerms}
             terms={terms}
           />
         );

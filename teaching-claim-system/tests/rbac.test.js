@@ -4,10 +4,14 @@
  * และสิทธิ์ข้อมูลอ่อนไหว (เอกสาร, PII) ไม่หลุดไปบทบาทที่ไม่ควรเห็น
  */
 import assert from "node:assert/strict";
+import { register } from "node:module";
 import test from "node:test";
-import {
+
+register("./helpers/resolve-extensionless.mjs", import.meta.url);
+
+const {
   ROLE,
-  PERMISSION as P,
+  PERMISSION: P,
   resolveRoles,
   can,
   canAccessView,
@@ -15,14 +19,7 @@ import {
   getLandingView,
   maskBankAccount,
   maskEmail,
-} from "../src/data/roles.js";
-import {
-  CLAIMANT_RESTRICTED_FIELDS,
-  getEditableProfileFields,
-  saveProfileEdits,
-  applyProfileEdits,
-  validateProfile,
-} from "../src/data/profile.js";
+} = await import("../src/data/roles.js");
 
 const userOf = (...roles) => ({ roles, primaryRole: roles[0] });
 const TEACHER = userOf(ROLE.TEACHER);

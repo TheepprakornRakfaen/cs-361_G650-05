@@ -440,6 +440,65 @@ export function deleteAdminPeriod(periodId) {
   });
 }
 
+/*
+ * ข้อมูลพื้นฐานที่ผู้ดูแลแก้ได้ (บันทึกลง DB ผ่าน ClaimAdminMasterData)
+ * แก้แล้วล้างแคชของรายการนั้น หน้าอื่นจะได้ค่าใหม่ทันที
+ */
+const afterChange = (key) => (result) => {
+  clearApiCache(key);
+  return result;
+};
+
+// { code, name, hourly_rate } → { type }
+export function createAdminCompType(payload) {
+  return apiRequest("/api/admin/compensation-types", { method: "POST", body: payload })
+    .then(afterChange("compensation-types"));
+}
+
+// { name?, hourly_rate? } → { type }
+export function updateAdminCompType(typeId, payload) {
+  return apiRequest(`/api/admin/compensation-types/${encodeURIComponent(typeId)}`, {
+    method: "PATCH",
+    body: payload,
+  }).then(afterChange("compensation-types"));
+}
+
+export function deleteAdminCompType(typeId) {
+  return apiRequest(`/api/admin/compensation-types/${encodeURIComponent(typeId)}`, {
+    method: "DELETE",
+  }).then(afterChange("compensation-types"));
+}
+
+// { year, semester, start_date, end_date } → { term }
+export function createAdminTerm(payload) {
+  return apiRequest("/api/admin/terms", { method: "POST", body: payload })
+    .then(afterChange("terms"));
+}
+
+// { start_date?, end_date? } → { term }
+export function updateAdminTerm(termId, payload) {
+  return apiRequest(`/api/admin/terms/${encodeURIComponent(termId)}`, {
+    method: "PATCH",
+    body: payload,
+  }).then(afterChange("terms"));
+}
+
+export function deleteAdminTerm(termId) {
+  return apiRequest(`/api/admin/terms/${encodeURIComponent(termId)}`, {
+    method: "DELETE",
+  }).then(afterChange("terms"));
+}
+
+// กฎ/การตั้งค่าระบบ: ทุกบทบาทอ่านได้ → { rules, updated_at }
+export function getSystemSettings() {
+  return apiRequest("/api/admin/settings", { method: "GET" });
+}
+
+// ADMIN เท่านั้น { rules } → { rules, updated_at }
+export function saveSystemSettings(rules) {
+  return apiRequest("/api/admin/settings", { method: "PUT", body: { rules } });
+}
+
 // { course_code, course_name_th, course_name_en, term_id, section_no } → { section_id }
 export function createSection(payload) {
   return apiRequest("/api/admin/sections", { method: "POST", body: payload });

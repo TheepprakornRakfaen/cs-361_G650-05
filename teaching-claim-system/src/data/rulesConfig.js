@@ -61,7 +61,7 @@ export function saveSystemRules(rules) {
     return merged;
   } catch (error) {
     console.error("Error saving system rules:", error);
-    return DEFAULT_RULES;
+    return { ...DEFAULT_RULES, ...rules };
   }
 }
 

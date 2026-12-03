@@ -23,6 +23,14 @@
 //          { section_id, user_id, role: INSTRUCTOR|TA, max_hour }
 //   DELETE /api/admin/section-staff              -> นำผู้สอนออก (ต้องยังไม่มีชั่วโมงที่เบิก)
 //          { section_id, user_id }
+//   POST   /api/admin/compensation-types         -> เพิ่มประเภทค่าตอบแทน { code, name, hourly_rate }
+//   PATCH  /api/admin/compensation-types/{id}    -> แก้ชื่อ / อัตราต่อชั่วโมง
+//   DELETE /api/admin/compensation-types/{id}    -> ลบ (ต้องยังไม่มีคำขอเบิกใช้ประเภทนี้)
+//   POST   /api/admin/terms                      -> เพิ่มภาคการศึกษา { year, semester, start_date, end_date }
+//   PATCH  /api/admin/terms/{id}                 -> แก้วันเริ่ม/สิ้นสุดภาค
+//   DELETE /api/admin/terms/{id}                 -> ลบ (ต้องยังไม่มี section หรือรอบการยื่นอ้างถึง)
+//   GET    /api/admin/settings                   -> กฎ/การตั้งค่าระบบ (ทุกบทบาทที่ล็อกอินอ่านได้)
+//   PUT    /api/admin/settings                   -> บันทึกกฎ/การตั้งค่าระบบ (ADMIN) { rules: {...} }
 //
 // Environment variables:
 //   DATABASE_URL = postgres://claim_admin:<PASSWORD>@<RDS_ENDPOINT>:5432/claims
@@ -51,6 +59,13 @@ import {
 } from "./roleGroups.mjs";
 import { normalizeNewUser, normalizeUserName } from "./userAccounts.mjs";
 import { normalizePeriodCreate, normalizePeriodPatch } from "./periods.mjs";
+import {
+  normalizeCompTypeCreate,
+  normalizeCompTypePatch,
+  normalizeTermCreate,
+  normalizeTermPatch,
+  normalizeRules,
+} from "./masterData.mjs";
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -130,18 +145,29 @@ export const handler = async (event) => {
 
   const claims = event.requestContext?.authorizer?.claims;
   if (!claims?.sub) return respond(401, { message: "ต้องเข้าสู่ระบบก่อน" });
-  if (!getGroups(claims).includes("ADMIN")) {
-    return respond(403, { message: "เฉพาะผู้ดูแลระบบ" });
-  }
-
-  const body = parseBody(event);
-  if (body === null) return respond(400, { message: "JSON ไม่ถูกต้อง" });
 
   // proxy = "sections", "section-staff", "users", "users/{id}/{action}"
   const parts = String(event.pathParameters?.proxy ?? "")
     .split("/")
     .filter(Boolean);
   const route = `${event.httpMethod} ${parts[0] ?? ""}`;
+
+  // กฎ/การตั้งค่าระบบ: ทุกบทบาทอ่านได้ (หน้าเว็บใช้ตรวจความผิดปกติและทำรายงาน) แก้ได้เฉพาะ ADMIN
+  if (route === "GET settings" && parts.length === 1) {
+    try {
+      return await getSettings();
+    } catch (err) {
+      console.error("DB error:", err.code, err.message);
+      return respond(500, { message: "โหลดการตั้งค่าไม่สำเร็จ" });
+    }
+  }
+
+  if (!getGroups(claims).includes("ADMIN")) {
+    return respond(403, { message: "เฉพาะผู้ดูแลระบบ" });
+  }
+
+  const body = parseBody(event);
+  if (body === null) return respond(400, { message: "JSON ไม่ถูกต้อง" });
 
   try {
     if (parts[0] === "users") {
@@ -164,6 +190,22 @@ export const handler = async (event) => {
       ) {
         return await resendUserInvitation(parts[1], claims.sub);
       }
+    }
+
+    if (parts[0] === "compensation-types") {
+      if (event.httpMethod === "POST" && parts.length === 1) return await createCompType(body, claims.sub);
+      if (event.httpMethod === "PATCH" && parts.length === 2) return await updateCompType(parts[1], body, claims.sub);
+      if (event.httpMethod === "DELETE" && parts.length === 2) return await deleteCompType(parts[1], claims.sub);
+    }
+
+    if (parts[0] === "terms") {
+      if (event.httpMethod === "POST" && parts.length === 1) return await createTerm(body, claims.sub);
+      if (event.httpMethod === "PATCH" && parts.length === 2) return await updateTerm(parts[1], body, claims.sub);
+      if (event.httpMethod === "DELETE" && parts.length === 2) return await deleteTerm(parts[1], claims.sub);
+    }
+
+    if (route === "PUT settings" && parts.length === 1) {
+      return await saveSettings(body, claims.sub);
     }
 
     if (parts[0] === "periods") {
@@ -1099,3 +1141,165 @@ async function deletePeriod(rawId, actorSub) {
   );
   return respond(200, { deleted: periodId });
 }
+
+// ---------------------------------------------------------------------
+// ประเภทค่าตอบแทน (compensation_type)
+// ---------------------------------------------------------------------
+const logAdmin = (event, data) => console.info(JSON.stringify({ event, ...data }));
+
+async function createCompType(body, actorSub) {
+  const parsed = normalizeCompTypeCreate(body);
+  if (parsed.error) return respond(400, { message: parsed.error });
+  const { code, name, hourly_rate } = parsed.data;
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO compensation_type (code, name, hourly_rate)
+       VALUES ($1, $2, $3)
+       RETURNING id, code, name, hourly_rate::float AS hourly_rate`,
+      [code, name, hourly_rate],
+    );
+    logAdmin("admin.comp_type.created", { actor_sub: actorSub, id: rows[0].id, code });
+    return respond(201, { type: rows[0] });
+  } catch (err) {
+    if (err.code === "23505") return respond(409, { message: `รหัส ${code} มีอยู่แล้ว` });
+    throw err;
+  }
+}
+
+async function updateCompType(rawId, body, actorSub) {
+  const id = toInt(rawId);
+  if (!id) return respond(400, { message: "id ไม่ถูกต้อง" });
+  const parsed = normalizeCompTypePatch(body);
+  if (parsed.error) return respond(400, { message: parsed.error });
+  const { name = null, hourly_rate = null } = parsed.data;
+
+  const { rows } = await pool.query(
+    `UPDATE compensation_type
+        SET name = COALESCE($2, name),
+            hourly_rate = COALESCE($3, hourly_rate)
+      WHERE id = $1
+      RETURNING id, code, name, hourly_rate::float AS hourly_rate`,
+    [id, name, hourly_rate],
+  );
+  if (!rows.length) return respond(404, { message: "ไม่พบประเภทค่าตอบแทนนี้" });
+  logAdmin("admin.comp_type.updated", { actor_sub: actorSub, id, changed: Object.keys(parsed.data) });
+  return respond(200, { type: rows[0] });
+}
+
+async function deleteCompType(rawId, actorSub) {
+  const id = toInt(rawId);
+  if (!id) return respond(400, { message: "id ไม่ถูกต้อง" });
+
+  const used = await pool.query("SELECT 1 FROM claim WHERE type_id = $1 LIMIT 1", [id]);
+  if (used.rowCount) {
+    return respond(409, { message: "มีคำขอเบิกใช้ประเภทนี้แล้ว ลบไม่ได้ (แก้ชื่อหรืออัตราแทนได้)" });
+  }
+  const { rowCount } = await pool.query("DELETE FROM compensation_type WHERE id = $1", [id]);
+  if (!rowCount) return respond(404, { message: "ไม่พบประเภทค่าตอบแทนนี้" });
+  logAdmin("admin.comp_type.deleted", { actor_sub: actorSub, id });
+  return respond(200, { deleted: id });
+}
+
+// ---------------------------------------------------------------------
+// ภาคการศึกษา (academic_term)
+// ---------------------------------------------------------------------
+const TERM_COLUMNS = `id, year, semester, semester || '/' || year AS label,
+                      to_char(start_date, 'YYYY-MM-DD') AS start_date,
+                      to_char(end_date, 'YYYY-MM-DD') AS end_date`;
+
+async function createTerm(body, actorSub) {
+  const parsed = normalizeTermCreate(body);
+  if (parsed.error) return respond(400, { message: parsed.error });
+  const { year, semester, start_date, end_date } = parsed.data;
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO academic_term (year, semester, start_date, end_date)
+       VALUES ($1, $2, $3::date, $4::date)
+       RETURNING ${TERM_COLUMNS}`,
+      [year, semester, start_date, end_date],
+    );
+    logAdmin("admin.term.created", { actor_sub: actorSub, id: rows[0].id, label: rows[0].label });
+    return respond(201, { term: rows[0] });
+  } catch (err) {
+    if (err.code === "23505") return respond(409, { message: `ภาค ${semester}/${year} มีอยู่แล้ว` });
+    throw err;
+  }
+}
+
+async function updateTerm(rawId, body, actorSub) {
+  const id = toInt(rawId);
+  if (!id) return respond(400, { message: "id ไม่ถูกต้อง" });
+
+  const cur = await pool.query(
+    `SELECT to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date
+       FROM academic_term WHERE id = $1`,
+    [id],
+  );
+  if (!cur.rowCount) return respond(404, { message: "ไม่พบภาคการศึกษานี้" });
+
+  const parsed = normalizeTermPatch(body, cur.rows[0]);
+  if (parsed.error) return respond(400, { message: parsed.error });
+
+  const { rows } = await pool.query(
+    `UPDATE academic_term SET start_date = $2::date, end_date = $3::date
+      WHERE id = $1
+      RETURNING ${TERM_COLUMNS}`,
+    [id, parsed.data.start_date, parsed.data.end_date],
+  );
+  logAdmin("admin.term.updated", { actor_sub: actorSub, id });
+  return respond(200, { term: rows[0] });
+}
+
+async function deleteTerm(rawId, actorSub) {
+  const id = toInt(rawId);
+  if (!id) return respond(400, { message: "id ไม่ถูกต้อง" });
+
+  const used = await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM section WHERE term_id = $1)
+         OR EXISTS (SELECT 1 FROM claim_period WHERE term_id = $1) AS used`,
+    [id],
+  );
+  if (used.rows[0].used) {
+    return respond(409, { message: "ภาคนี้มีรายวิชาหรือรอบการยื่นแล้ว ลบไม่ได้" });
+  }
+  const { rowCount } = await pool.query("DELETE FROM academic_term WHERE id = $1", [id]);
+  if (!rowCount) return respond(404, { message: "ไม่พบภาคการศึกษานี้" });
+  logAdmin("admin.term.deleted", { actor_sub: actorSub, id });
+  return respond(200, { deleted: id });
+}
+
+// ---------------------------------------------------------------------
+// การตั้งค่าระบบ (system_setting key = 'rules')
+// ---------------------------------------------------------------------
+async function getSettings() {
+  const { rows } = await pool.query(
+    `SELECT value, updated_at FROM system_setting WHERE key = 'rules'`,
+  );
+  return respond(200, {
+    rules: rows[0]?.value ?? {},
+    updated_at: rows[0]?.updated_at ?? null,
+  });
+}
+
+async function saveSettings(body, actorSub) {
+  const parsed = normalizeRules(body);
+  if (parsed.error) return respond(400, { message: parsed.error });
+
+  // รวมกับค่าเดิม (jsonb ||) ส่งมาแค่บางคีย์ได้
+  const { rows } = await pool.query(
+    `INSERT INTO system_setting (key, value, updated_at, updated_by)
+     VALUES ('rules', $1::jsonb, now(),
+             (SELECT cognito_sub FROM app_user WHERE cognito_sub = $2::uuid))
+     ON CONFLICT (key) DO UPDATE
+       SET value = system_setting.value || EXCLUDED.value,
+           updated_at = now(),
+           updated_by = EXCLUDED.updated_by
+     RETURNING value, updated_at`,
+    [JSON.stringify(parsed.data), actorSub],
+  );
+  logAdmin("admin.settings.saved", { actor_sub: actorSub, keys: Object.keys(parsed.data) });
+  return respond(200, { rules: rows[0].value, updated_at: rows[0].updated_at });
+}
+

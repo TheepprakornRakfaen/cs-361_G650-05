@@ -92,6 +92,13 @@ import {
   createSection,
   deleteSection,
   createAdminPeriod,
+  createAdminCompType,
+  updateAdminCompType,
+  deleteAdminCompType,
+  createAdminTerm,
+  deleteAdminTerm,
+  getSystemSettings,
+  saveSystemSettings,
   updateAdminPeriod,
   deleteAdminPeriod,
   getSectionStaff,
@@ -216,7 +223,7 @@ function toLocalDateTimeInput(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export default function AdminManagement({ user, claims = [], onReload, terms: appTerms = [] }) {
+export default function AdminManagement({ user, claims = [], onReload, onReloadTerms, terms: appTerms = [] }) {
   const [activeTab, setActiveTab] = useState("overview"); // overview | compTypes | masterData | rules | users | dataExchange
   const [masterSubTab, setMasterSubTab] = useState("courses"); // courses | terms | staff
   const isDevMode = Boolean(getDevUser());
@@ -228,11 +235,30 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
   // Rules state
   const [rules, setRules] = useState(getSystemRules);
   const [rulesSavedMsg, setRulesSavedMsg] = useState("");
+  const [rulesError, setRulesError] = useState("");
+  // true = กฎโหลดจาก DB (system_setting) และบันทึกกลับ DB ได้
+  const [rulesFromApi, setRulesFromApi] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getSystemSettings()
+      .then((data) => {
+        if (!active || !data?.rules) return;
+        const merged = saveSystemRules(data.rules);
+        setRules(merged);
+        setRulesFromApi(true);
+      })
+      .catch((error) => console.warn("Load system settings failed, using local rules:", error));
+    return () => { active = false; };
+  }, []);
 
   // Compensation types state
   const [compTypes, setCompTypes] = useState(getCompensationTypes);
-  // true = รายการมาจาก GET /api/compensation-types (อ่านอย่างเดียว ยังไม่มี API เพิ่ม/แก้/ลบ)
+  // true = รายการมาจาก GET /api/compensation-types และเพิ่ม/แก้/ลบผ่าน /api/admin/compensation-types
   const [compTypesFromApi, setCompTypesFromApi] = useState(false);
+  const [compError, setCompError] = useState("");
+  const [compSaving, setCompSaving] = useState(false);
+  const [compTypesVersion, setCompTypesVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -261,7 +287,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
     return () => {
       active = false;
     };
-  }, []);
+  }, [compTypesVersion]);
   const [compModalOpen, setCompModalOpen] = useState(false);
   const [editingComp, setEditingComp] = useState(null);
   const [compFormData, setCompFormData] = useState({
@@ -297,6 +323,42 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
    */
   const [fetchedTerms, setFetchedTerms] = useState([]);
   const academicTerms = appTerms.length ? appTerms : fetchedTerms;
+
+  // เพิ่มภาคการศึกษาใหม่ลง DB (POST /api/admin/terms)
+  const [termForm, setTermForm] = useState({ year: "", semester: "1", start_date: "", end_date: "" });
+  const [termMsg, setTermMsg] = useState(null);
+  const [termSaving, setTermSaving] = useState(false);
+
+  const reloadTermsAfterChange = async () => {
+    if (onReloadTerms) {
+      await onReloadTerms();
+      return;
+    }
+    const data = await getTerms();
+    setFetchedTerms(Array.isArray(data?.terms) ? data.terms : []);
+  };
+
+  const handleCreateTerm = async (e) => {
+    e.preventDefault();
+    if (termSaving) return;
+    setTermSaving(true);
+    setTermMsg(null);
+    try {
+      const { term } = await createAdminTerm({
+        year: Number(termForm.year),
+        semester: Number(termForm.semester),
+        start_date: termForm.start_date,
+        end_date: termForm.end_date,
+      });
+      setTermMsg({ type: "ok", text: `เพิ่มภาค ${term?.label || `${termForm.semester}/${termForm.year}`} แล้ว` });
+      setTermForm({ year: "", semester: "1", start_date: "", end_date: "" });
+      await reloadTermsAfterChange();
+    } catch (error) {
+      setTermMsg({ type: "error", text: error.message });
+    } finally {
+      setTermSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (appTerms.length) return;
@@ -866,10 +928,21 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
   }, [claims, rules.annualBudget]);
 
   // Handlers for Rules
-  const handleSaveRules = (e) => {
+  const handleSaveRules = async (e) => {
     e.preventDefault();
-    saveSystemRules(rules);
-    setRulesSavedMsg("บันทึกการตั้งค่ากฎและเงื่อนไขเรียบร้อยแล้ว");
+    setRulesError("");
+    if (rulesFromApi) {
+      try {
+        const data = await saveSystemSettings(rules);
+        setRules(saveSystemRules(data?.rules || rules));
+      } catch (error) {
+        setRulesError(`บันทึกลงฐานข้อมูลไม่สำเร็จ: ${error.message}`);
+        return;
+      }
+    } else {
+      saveSystemRules(rules);
+    }
+    setRulesSavedMsg(rulesFromApi ? "บันทึกกฎและเงื่อนไขลงฐานข้อมูลแล้ว ผู้ใช้ทุกคนจะได้ค่าใหม่" : "บันทึกการตั้งค่ากฎและเงื่อนไขเรียบร้อยแล้ว");
     setTimeout(() => setRulesSavedMsg(""), 3500);
   };
 
@@ -893,7 +966,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
       setEditingComp(null);
       setCompFormData({
         name: "",
-        code: `TYPE-${Date.now().toString().slice(-4)}`,
+        code: `TYPE_${Date.now().toString().slice(-4)}`,
         eligibleRoles: ["TA"],
         defaultRate: 400,
         rateType: "HOURLY",
@@ -904,11 +977,31 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
         status: "ACTIVE",
       });
     }
+    setCompError("");
     setCompModalOpen(true);
   };
 
-  const handleSaveCompType = (e) => {
+  const handleSaveCompType = async (e) => {
     e.preventDefault();
+    if (compTypesFromApi) {
+      if (compSaving) return;
+      setCompSaving(true);
+      setCompError("");
+      try {
+        if (editingComp) {
+          await updateAdminCompType(editingComp.id, { name: compFormData.name, hourly_rate: compFormData.defaultRate });
+        } else {
+          await createAdminCompType({ code: compFormData.code, name: compFormData.name, hourly_rate: compFormData.defaultRate });
+        }
+        setCompModalOpen(false);
+        setCompTypesVersion((v) => v + 1);
+      } catch (error) {
+        setCompError(error.message);
+      } finally {
+        setCompSaving(false);
+      }
+      return;
+    }
     const payload = {
       ...(editingComp || {}),
       ...compFormData,
@@ -924,7 +1017,16 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
       title: "ลบ/ปิดใช้งานประเภทค่าตอบแทน",
       message: "ยืนยันที่จะปิดใช้งานหรือลบประเภทค่าตอบแทนนี้ใช่หรือไม่?",
       confirmText: "ยืนยันลบ",
-      onConfirm: () => {
+      onConfirm: async () => {
+        if (compTypesFromApi) {
+          try {
+            await deleteAdminCompType(id);
+            setCompTypesVersion((v) => v + 1);
+          } catch (error) {
+            setCompError(error.message);
+          }
+          return;
+        }
         const updated = deleteCompensationType(id);
         setCompTypes(updated);
       },
@@ -1656,11 +1758,11 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 {compTypesFromApi
-                  ? "ข้อมูลจากฐานข้อมูล (ตาราง compensation_type) — ดูได้อย่างเดียว ยังไม่มี API เพิ่ม/แก้ไข/ลบ"
+                  ? "ข้อมูลจากฐานข้อมูล (ตาราง compensation_type) เพิ่ม แก้ชื่อ/อัตรา และลบได้ (ลบได้เฉพาะประเภทที่ยังไม่มีคำขอใช้)"
                   : "รองรับการกำหนดประเภทค่าตอบแทน อัตราต่อชั่วโมง เอกสารหลักฐานที่ต้องแนบ และรองรับประเภทใหม่ในอนาคต"}
               </p>
             </div>
-            {!compTypesFromApi && (
+            {(
             <button
               type="button"
               onClick={() => handleOpenCompModal()}
@@ -1672,6 +1774,13 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
             </button>
             )}
           </div>
+
+{compError && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 text-sm">
+              <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+              <span>{compError}</span>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {compTypes.map((type) => (
@@ -1698,7 +1807,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                       </h4>
                     </div>
 
-                    <div className={`flex items-center gap-1 ${compTypesFromApi ? "hidden" : ""}`}>
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => handleOpenCompModal(type)}
@@ -1812,9 +1921,11 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                   <input
                     type="text"
                     required
-                    placeholder="เช่น TA-GRADE"
+                    placeholder="เช่น TA_GRADE"
                     value={compFormData.code}
-                    onChange={(e) => setCompFormData({ ...compFormData, code: e.target.value.toUpperCase() })}
+                    disabled={compTypesFromApi && Boolean(editingComp)}
+                    title={compTypesFromApi && editingComp ? "รหัสแก้ไม่ได้หลังสร้างแล้ว" : undefined}
+                    onChange={(e) => setCompFormData({ ...compFormData, code: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
                     className="w-full rounded-xl border px-3.5 py-2.5 outline-none font-mono"
                     style={{ borderColor: C.border }}
                   />
@@ -1833,6 +1944,8 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                 </Field>
               </div>
 
+{!compTypesFromApi && (
+              <>
               <Field label="บทบาทผู้มีสิทธิ์เบิก">
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2 text-xs font-semibold">
@@ -1915,6 +2028,12 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                   style={{ borderColor: C.border }}
                 />
               </Field>
+              </>
+              )}
+
+              {compError && (
+                <p className="text-sm text-rose-700">{compError}</p>
+              )}
 
               <div className="flex justify-end gap-3 pt-4 border-t">
                 <button
@@ -1930,7 +2049,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                   className="px-6 py-2.5 rounded-full font-bold text-white shadow-sm"
                   style={{ background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})` }}
                 >
-                  บันทึกประเภทค่าตอบแทน
+                  {compSaving ? "กำลังบันทึก..." : "บันทึกประเภทค่าตอบแทน"}
                 </button>
               </div>
             </form>
@@ -2453,6 +2572,41 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                     </button>
                   ))}
                 </div>
+
+                <form onSubmit={handleCreateTerm} className="mt-5 pt-4 border-t grid grid-cols-2 md:grid-cols-5 gap-3 items-end" style={{ borderColor: C.border }}>
+                  <p className="col-span-2 md:col-span-5 text-sm font-bold text-slate-900">เพิ่มภาคการศึกษา</p>
+                  <Field label="ปีการศึกษา (พ.ศ.)" required>
+                    <input id="term-year" type="number" required min="2500" max="2700" placeholder="2570"
+                      value={termForm.year} onChange={(e) => setTermForm({ ...termForm, year: e.target.value })}
+                      className="w-full rounded-xl border px-3 py-2 outline-none" style={{ borderColor: C.border }} />
+                  </Field>
+                  <Field label="ภาค" required>
+                    <select id="term-semester" value={termForm.semester} onChange={(e) => setTermForm({ ...termForm, semester: e.target.value })}
+                      className="w-full rounded-xl border px-3 py-2 outline-none bg-white" style={{ borderColor: C.border }}>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3 (ฤดูร้อน)</option>
+                    </select>
+                  </Field>
+                  <Field label="วันเริ่มภาค" required>
+                    <input id="term-start" type="date" required value={termForm.start_date}
+                      onChange={(e) => setTermForm({ ...termForm, start_date: e.target.value })}
+                      className="w-full rounded-xl border px-3 py-2 outline-none" style={{ borderColor: C.border }} />
+                  </Field>
+                  <Field label="วันสิ้นสุดภาค" required>
+                    <input id="term-end" type="date" required value={termForm.end_date}
+                      onChange={(e) => setTermForm({ ...termForm, end_date: e.target.value })}
+                      className="w-full rounded-xl border px-3 py-2 outline-none" style={{ borderColor: C.border }} />
+                  </Field>
+                  <button type="submit" disabled={termSaving}
+                    className="col-span-2 md:col-span-1 h-[42px] rounded-full text-sm font-bold text-white disabled:opacity-50"
+                    style={{ background: `linear-gradient(90deg, ${C.teal}, ${C.tealDark})` }}>
+                    {termSaving ? "กำลังบันทึก..." : "เพิ่มภาค"}
+                  </button>
+                  {termMsg && (
+                    <p className={`col-span-2 md:col-span-5 text-sm ${termMsg.type === "ok" ? "text-emerald-700" : "text-rose-700"}`}>{termMsg.text}</p>
+                  )}
+                </form>
               </SectionCard>
 
               <SectionCard hoverable={false} className="p-0 overflow-hidden">
@@ -2896,14 +3050,23 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
           ========================================================= */}
       {activeTab === "rules" && (
         <form onSubmit={handleSaveRules} className="space-y-6">
-          <div className="flex items-start gap-2 p-4 rounded-2xl bg-amber-50 text-amber-900 border border-amber-200 text-xs leading-5">
+          <div className={`flex items-start gap-2 p-4 rounded-2xl text-xs leading-5 border ${rulesFromApi ? "bg-sky-50 text-sky-900 border-sky-200" : "bg-amber-50 text-amber-900 border-amber-200"}`}>
             <Info size={16} className="shrink-0 mt-0.5" />
             <span>
-              ค่าในหน้านี้ใช้กับการแจ้งเตือนความผิดปกติและรายงานบนเว็บ และบันทึกไว้ในเบราว์เซอร์ที่ตั้งค่าเท่านั้น
-              ส่วนกฎที่บังคับจริงตอนยื่นคำขอ (โควตาชั่วโมงต่อคนต่อ section, ลำดับสถานะ, สิทธิ์ตามบทบาท)
+              {rulesFromApi
+                ? "ค่าในหน้านี้บันทึกลงฐานข้อมูล ผู้ตรวจและผู้อนุมัติทุกเครื่องได้ค่าใหม่เมื่อเปิดหน้าเว็บครั้งถัดไป ใช้กับการแจ้งเตือนความผิดปกติและรายงาน"
+                : "เชื่อมฐานข้อมูลไม่ได้ ค่าในหน้านี้จะบันทึกไว้ในเบราว์เซอร์นี้เท่านั้น"}
+              {" "}ส่วนกฎที่บังคับจริงตอนยื่นคำขอ (โควตาชั่วโมงต่อคนต่อ section, ลำดับสถานะ, สิทธิ์ตามบทบาท)
               ตรวจที่ backend ทุกครั้ง แก้โควตาได้ที่แท็บข้อมูลพื้นฐาน &gt; ผู้สอนประจำ section
             </span>
           </div>
+
+          {rulesError && (
+            <div className="flex items-start gap-2 p-4 rounded-2xl bg-rose-50 text-rose-800 border border-rose-200 text-sm">
+              <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+              <span>{rulesError}</span>
+            </div>
+          )}
 
           {rulesSavedMsg && (
             <div className="flex items-center gap-2 p-4 rounded-2xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-sm font-semibold animate-fade-in">
