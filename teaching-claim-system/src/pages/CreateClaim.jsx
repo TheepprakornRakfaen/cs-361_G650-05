@@ -860,7 +860,7 @@ export default function CreateClaim({
       claimantName: user?.name || user?.username || "",
       claimantRole: user?.role || "",
       roleKey: getCompType(user?.roleKey),
-      staffId: user?.staffId || "",
+      staffId: user?.staffId || user?.studentId || "",
       courseCode: form.courseCode,
       courseName: form.courseName,
       sectionNo: course?.section_no || "",

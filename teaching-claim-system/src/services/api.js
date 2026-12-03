@@ -180,9 +180,22 @@ export function clearApiCache(key) {
  * =====================
  */
 
+// คืน { cognito_sub, username, name, groups, profile: { staff_id, ..., locked } }
 export function syncCurrentUser() {
   return apiRequest("/api/auth/me", {
     method: "POST",
+  });
+}
+
+/*
+ * ผู้ใช้บันทึกข้อมูลส่วนตัวของตัวเอง (snake_case ตามคอลัมน์ app_user)
+ *   ยังไม่ล็อก: { phone, faculty, department, bank_name, bank_account_no } ครั้งเดียว
+ *   ล็อกแล้ว:   { phone } เท่านั้น
+ */
+export function saveMyProfile(profile) {
+  return apiRequest("/api/auth/me", {
+    method: "POST",
+    body: { profile },
   });
 }
 
@@ -401,9 +414,15 @@ export function saveAdminUserRoles(userId, roles) {
 }
 
 export function updateAdminUserName(userId, name) {
+  return updateAdminUserAccount(userId, { name });
+}
+
+// { name?, staff_id?, student_id?, phone?, faculty?, department?, bank_name?,
+//   bank_account_no?, profile_locked? } → { user_id, name, profile }
+export function updateAdminUserAccount(userId, payload) {
   return apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, {
     method: "PATCH",
-    body: { name },
+    body: payload,
   });
 }
 

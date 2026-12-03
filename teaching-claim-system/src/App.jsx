@@ -15,7 +15,7 @@ import ConfirmDialog from "./components/ConfirmDialog";
 
 import Home from "./pages/Home";
 import Login from "./pages/Login";
-import { applyProfileEdits } from "./data/profile";
+import { applyProfileEdits, mergeServerProfile } from "./data/profile";
 import NotFound from "./pages/NotFound";
 import AccessDenied from "./components/AccessDenied";
 
@@ -629,6 +629,17 @@ export default function App() {
     };
   }, []);
 
+  /*
+   * โหลดข้อมูลใหม่เฉพาะเมื่อ "ผู้ใช้หรือบทบาท" เปลี่ยน
+   * (แก้ข้อมูลส่วนตัว/ได้ profile จาก backend เปลี่ยน currentUser แต่ไม่ต้องโหลดคำขอใหม่ทั้งหมด)
+   */
+  const sessionKey = currentUser
+    ? [
+        currentUser.cognitoSub || currentUser.username,
+        ...(currentUser.roles || []),
+      ].join("|")
+    : "";
+
   useEffect(() => {
     if (!currentUser) {
       // ออกจากระบบ/หมดอายุ → ล้าง cache ภาคการศึกษา/ประเภทค่าตอบแทน
@@ -658,9 +669,16 @@ export default function App() {
        * ไม่ต้องรอ — การอ่าน terms/claims ใช้ sub จาก token ไม่ได้พึ่งผล sync
        * แต่การบันทึกคำขอต้องมีแถว app_user ก่อน → saveClaimToApi รอ userSyncRef
        */
-      userSyncRef.current = syncCurrentUser().catch((error) => {
-        console.error("User sync failed:", error);
-      });
+      // ผลลัพธ์มีข้อมูลส่วนตัว (รหัสบุคลากร/นักศึกษา, คณะ, บัญชีธนาคาร ...) จาก app_user
+      userSyncRef.current = syncCurrentUser()
+        .then((serverUser) => {
+          if (active && serverUser?.profile) {
+            setCurrentUser((prev) => mergeServerProfile(prev, serverUser));
+          }
+        })
+        .catch((error) => {
+          console.error("User sync failed:", error);
+        });
 
       // กฎ/การตั้งค่าที่ผู้ดูแลบันทึกไว้ใน DB → เก็บไว้ในเครื่อง ให้ตรวจความผิดปกติและรายงานใช้ค่าเดียวกันทุกเครื่อง
       getSystemSettings()
@@ -730,7 +748,8 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [currentUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
 
   /*
    * เติมภาค ("1/2569") กับรหัสคำขอที่อ่านง่าย

@@ -98,63 +98,41 @@ test("ข้อมูลการเงิน/ติดต่อถูกปิ�
   assert.notEqual(email, "somchai@example.com");
 });
 
-test("อาจารย์และ TA แก้ไขข้อมูลส่วนตัวทางการและการเงินเองไม่ได้", () => {
-  for (const user of [TEACHER, TA]) {
-    const editable = getEditableProfileFields(user);
-    assert.deepEqual(editable, ["name", "phone"]);
-    for (const restricted of CLAIMANT_RESTRICTED_FIELDS) {
-      assert.equal(editable.includes(restricted), false, restricted);
-    }
+test("ข้อมูลส่วนตัว: ผู้ใช้กรอกได้ 1 ครั้ง หลังบันทึกแก้ได้เฉพาะเบอร์โทร ชื่อและรหัสเป็นของผู้ดูแล", async () => {
+  const {
+    getEditableProfileFields,
+    validateProfile,
+    toApiProfile,
+    mergeServerProfile,
+    USER_ONCE_FIELDS,
+  } = await import("../src/data/profile.js");
+
+  const fresh = { username: "ta01", roles: [ROLE.TA], profileLocked: false };
+  const locked = { ...fresh, profileLocked: true };
+
+  const firstTime = getEditableProfileFields(fresh);
+  assert.deepEqual(firstTime, ["phone", ...USER_ONCE_FIELDS]);
+  for (const adminOnly of ["name", "staffId", "studentId"]) {
+    assert.equal(firstTime.includes(adminOnly), false, adminOnly);
   }
-  assert.equal(getEditableProfileFields(ADMIN).includes("bankAccount"), true);
+  assert.deepEqual(getEditableProfileFields(locked), ["phone"]);
 
-  const store = new Map();
-  const prevStorage = globalThis.localStorage;
-  globalThis.localStorage = {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => store.set(k, String(v)),
-    removeItem: (k) => store.delete(k),
-  };
-  try {
-    const taUser = {
-      username: "ta01",
-      roles: [ROLE.TA],
-      primaryRole: ROLE.TA,
-      name: "ผู้ช่วยสอน เดิม",
-      staffId: "6509610001",
-      faculty: "คณะวิทยาศาสตร์และเทคโนโลยี",
-      department: "สาขาวิชาวิทยาการคอมพิวเตอร์",
-      phone: "0811111111",
-      bankName: "ธนาคารกรุงไทย",
-      bankAccount: "1234567890",
-    };
-    const saved = saveProfileEdits(
-      taUser.username,
-      {
-        name: "ผู้ช่วยสอน ใหม่",
-        phone: "0899999999",
-        staffId: "HACK999",
-        faculty: "คณะอื่น",
-        department: "สาขาอื่น",
-        bankName: "ธนาคารอื่น",
-        bankAccount: "9999999999",
-      },
-      taUser,
-    );
-    assert.deepEqual(Object.keys(saved), ["name", "phone"]);
+  // บันทึกครั้งแรกต้องกรอกคณะ/สาขา/ธนาคาร/เลขบัญชีครบ
+  const missing = validateProfile({ phone: "0811111111" }, firstTime, { requireOnce: true });
+  assert.deepEqual(Object.keys(missing).sort(), [...USER_ONCE_FIELDS].sort());
 
-    const merged = applyProfileEdits(taUser);
-    assert.equal(merged.name, "ผู้ช่วยสอน ใหม่");
-    assert.equal(merged.phone, "0899999999");
-    assert.equal(merged.staffId, "6509610001");
-    assert.equal(merged.bankAccount, "1234567890");
+  // ส่งเฉพาะช่องที่แก้ได้ แม้ฟอร์มจะมีค่าอื่นติดมา
+  const body = toApiProfile(
+    { phone: "081-111-1111", staffId: "HACK999", bankAccount: "9999999999" },
+    getEditableProfileFields(locked),
+  );
+  assert.deepEqual(body, { phone: "0811111111" });
 
-    const errs = validateProfile(
-      { name: "ผู้ช่วยสอน ใหม่", phone: "0899999999", bankAccount: "bad" },
-      taUser,
-    );
-    assert.deepEqual(errs, {});
-  } finally {
-    globalThis.localStorage = prevStorage;
-  }
+  const merged = mergeServerProfile(fresh, {
+    name: "ผู้ช่วยสอน ใหม่",
+    profile: { staff_id: null, student_id: "6509610001", phone: "0811111111", locked: true },
+  });
+  assert.equal(merged.studentId, "6509610001");
+  assert.equal(merged.profileLocked, true);
+  assert.equal(merged.name, "ผู้ช่วยสอน ใหม่");
 });

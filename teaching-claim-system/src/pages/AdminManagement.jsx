@@ -75,6 +75,13 @@ import {
 } from "../data/roles";
 
 import { MOCK_USERS } from "../data/users";
+import { FACULTIES, getDepartments } from "../data/faculties";
+import {
+  ADMIN_PROFILE_FIELDS,
+  fromApiProfile,
+  toApiProfile,
+  validateProfile,
+} from "../data/profile";
 import { downloadCsv } from "../utils/csv";
 import { COURSE_CSV_HEADERS, coursesToCsvRows, parseCourseImport } from "../utils/courseCsv";
 import { getDevUser } from "../services/devAuth";
@@ -86,7 +93,7 @@ import {
   getAdminUsers,
   createAdminUser,
   saveAdminUserRoles,
-  updateAdminUserName,
+  updateAdminUserAccount,
   setAdminUserEnabled,
   resendAdminUserInvitation,
   createSection,
@@ -105,6 +112,19 @@ import {
   saveSectionStaff,
   removeSectionStaff,
 } from "../services/api";
+
+// ฟอร์มบัญชีผู้ใช้ของผู้ดูแล: ชื่อ + ข้อมูลส่วนตัว (app_user) + สถานะล็อก
+const EMPTY_ACCOUNT_PROFILE = {
+  name: "",
+  staffId: "",
+  studentId: "",
+  phone: "",
+  faculty: "",
+  department: "",
+  bankName: "",
+  bankAccount: "",
+  profileLocked: false,
+};
 
 const baht = (n) => `฿${Number(n || 0).toLocaleString("th-TH")}`;
 
@@ -877,10 +897,11 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
   const [userRoleError, setUserRoleError] = useState("");
   const [accountModal, setAccountModal] = useState(null);
   const [accountForm, setAccountForm] = useState({
+    ...EMPTY_ACCOUNT_PROFILE,
     email: "",
-    name: "",
     roles: [ROLE.TEACHER],
   });
+  const [accountErrors, setAccountErrors] = useState({});
   const [savingAccount, setSavingAccount] = useState(false);
   const [accountError, setAccountError] = useState("");
   const [accountNotice, setAccountNotice] = useState("");
@@ -1330,17 +1351,39 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
   };
 
   const openCreateAccount = () => {
-    setAccountForm({ email: "", name: "", roles: [ROLE.TEACHER] });
+    setAccountForm({ ...EMPTY_ACCOUNT_PROFILE, email: "", roles: [ROLE.TEACHER] });
     setAccountError("");
+    setAccountErrors({});
     setAccountNotice("");
     setAccountModal({ mode: "create" });
   };
 
   const openEditAccount = (userObj) => {
-    setAccountForm({ email: userObj.email || "", name: userObj.name || "", roles: [] });
+    const form = { ...EMPTY_ACCOUNT_PROFILE };
+    Object.keys(EMPTY_ACCOUNT_PROFILE).forEach((key) => {
+      if (userObj[key] !== undefined && userObj[key] !== null) form[key] = userObj[key];
+    });
+    form.profileLocked = Boolean(userObj.profileLocked);
+    setAccountForm({ ...form, email: userObj.email || "", roles: [] });
     setAccountError("");
+    setAccountErrors({});
     setAccountNotice("");
     setAccountModal({ mode: "edit", user: userObj });
+  };
+
+  const setAccountField = (key, value) => {
+    setAccountForm((current) => ({
+      ...current,
+      [key]: value,
+      // เปลี่ยนคณะ → ล้างสาขาเดิม
+      ...(key === "faculty" && value !== current.faculty && { department: "" }),
+    }));
+    setAccountErrors((current) => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
   };
 
   const handleSaveAccount = async (event) => {
@@ -1348,8 +1391,15 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
     if (!accountModal || savingAccount) return;
 
     const name = accountForm.name.trim();
-    if (name.length < 2 || name.length > 100) {
-      setAccountError("ชื่อต้องมีความยาว 2-100 ตัวอักษร");
+    // สร้างบัญชี: ชื่อ + รหัส, แก้ไข: ทุกช่องของข้อมูลส่วนตัว
+    const profileFields =
+      accountModal.mode === "create"
+        ? ["name", "staffId", "studentId"]
+        : ADMIN_PROFILE_FIELDS;
+    const fieldErrors = validateProfile(accountForm, profileFields);
+    setAccountErrors(fieldErrors);
+    if (Object.keys(fieldErrors).length) {
+      setAccountError("กรุณาตรวจสอบข้อมูลที่กรอกอีกครั้ง");
       return;
     }
     if (
@@ -1359,6 +1409,10 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
       setAccountError("กรุณาระบุอีเมลและเลือกอย่างน้อยหนึ่งบทบาท");
       return;
     }
+    const profilePayload = toApiProfile(
+      accountForm,
+      profileFields.filter((field) => field !== "name"),
+    );
 
     setSavingAccount(true);
     setAccountError("");
@@ -1374,6 +1428,8 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
               email,
               name,
               firstName: name,
+              staffId: profilePayload.staff_id,
+              studentId: profilePayload.student_id,
               roles,
               role: roles.map((role) => ROLE_META[role]?.label).filter(Boolean).join(", "),
               enabled: true,
@@ -1384,7 +1440,12 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
           ]);
           accountMutationSucceeded = true;
         } else {
-          await createAdminUser({ email, name, roles: accountForm.roles });
+          await createAdminUser({
+            email,
+            name,
+            roles: accountForm.roles,
+            ...profilePayload,
+          });
           accountMutationSucceeded = true;
           await reloadAdminUsers();
         }
@@ -1395,17 +1456,29 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
           setUsersList((prev) =>
             prev.map((entry) =>
               entry.username === target.username
-                ? { ...entry, name, firstName: name }
+                ? {
+                    ...entry,
+                    name,
+                    firstName: name,
+                    ...fromApiProfile({
+                      ...profilePayload,
+                      locked: accountForm.profileLocked,
+                    }),
+                  }
                 : entry,
             ),
           );
           accountMutationSucceeded = true;
         } else {
-          await updateAdminUserName(target.userId, name);
+          await updateAdminUserAccount(target.userId, {
+            name,
+            ...profilePayload,
+            profile_locked: accountForm.profileLocked,
+          });
           accountMutationSucceeded = true;
           await reloadAdminUsers();
         }
-        setAccountNotice("อัปเดตชื่อบัญชีแล้ว");
+        setAccountNotice(`อัปเดตข้อมูลของ ${name} แล้ว`);
       }
 
       setAccountModal(null);
@@ -1518,6 +1591,7 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
     return adminUsers.map((u) => {
       const roles = Array.isArray(u.cognito_roles) ? u.cognito_roles : [];
       return {
+        ...fromApiProfile(u.profile),
         userId: u.user_id,
         username: u.username,
         email: u.email || "-",
@@ -1540,7 +1614,9 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
         u.name?.toLowerCase().includes(q) ||
         u.email?.toLowerCase().includes(q) ||
         u.role?.toLowerCase().includes(q) ||
-        u.username?.toLowerCase().includes(q)
+        u.username?.toLowerCase().includes(q) ||
+        u.staffId?.toLowerCase().includes(q) ||
+        u.studentId?.toLowerCase().includes(q)
     );
   }, [displayUsers, userSearch]);
 
@@ -3337,6 +3413,18 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
                       <td className="px-5 py-3.5">
                         <p className="font-extrabold text-slate-900">{u.name}</p>
                         <p className="text-xs text-slate-500 font-mono">@{u.username}</p>
+                        {(u.staffId || u.studentId) && (
+                          <p className="text-[0.6875rem] text-slate-500">
+                            {u.staffId && `รหัสบุคลากร ${u.staffId}`}
+                            {u.staffId && u.studentId && " · "}
+                            {u.studentId && `รหัสนักศึกษา ${u.studentId}`}
+                          </p>
+                        )}
+                        {u.profileLocked && (
+                          <span className="mt-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[0.625rem] font-semibold text-slate-600">
+                            กรอกข้อมูลส่วนตัวแล้ว
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 text-slate-600 font-mono text-xs">
                         {u.email}
@@ -3386,7 +3474,7 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
                             className="px-2.5 py-1.5 rounded-full border text-[0.6875rem] font-semibold hover:bg-slate-100"
                             style={{ borderColor: C.border }}
                           >
-                            แก้ชื่อ
+                            แก้ไขข้อมูล
                           </button>
                           <button
                             type="button"
@@ -3452,12 +3540,12 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
             <h3 className="font-extrabold text-base text-slate-900 mb-1">
               {accountModal.mode === "create"
                 ? "สร้างบัญชีผู้ใช้"
-                : `แก้ไขชื่อ: ${accountModal.user.name}`}
+                : `แก้ไขข้อมูล: ${accountModal.user.name}`}
             </h3>
             <p className="text-xs text-slate-500 mb-4">
               {accountModal.mode === "create"
-                ? "ระบบจะส่งรหัสผ่านชั่วคราวและคำเชิญไปยังอีเมลที่ระบุ"
-                : "แก้ไขได้เฉพาะชื่อที่แสดง อีเมลและรหัสผ่านไม่สามารถแก้จากหน้านี้"}
+                ? "กำหนดชื่อและรหัสบุคลากร/รหัสนักศึกษา ระบบจะส่งรหัสผ่านชั่วคราวและคำเชิญไปยังอีเมลที่ระบุ ผู้ใช้จะกรอกข้อมูลส่วนอื่นเองได้ 1 ครั้ง"
+                : "ผู้ดูแลระบบแก้ไขข้อมูลส่วนตัวได้ทุกช่อง (อีเมลและรหัสผ่านแก้จากหน้านี้ไม่ได้)"}
             </p>
 
             {accountModal.mode === "create" ? (
@@ -3484,24 +3572,153 @@ export default function AdminManagement({ user, claims = [], onReload, onReloadT
               </p>
             )}
 
-            <Field label="ชื่อที่แสดง" required>
-              <input
-                type="text"
-                required
-                minLength={2}
-                maxLength={100}
-                autoComplete="name"
-                value={accountForm.name}
-                onChange={(event) =>
-                  setAccountForm((current) => ({
-                    ...current,
-                    name: event.target.value,
-                  }))
-                }
-                className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
-                style={{ borderColor: C.border }}
-              />
-            </Field>
+            <div className="flex flex-col gap-3">
+              <Field label="ชื่อ-นามสกุล" required error={accountErrors.name}>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  autoComplete="off"
+                  value={accountForm.name}
+                  onChange={(event) => setAccountField("name", event.target.value)}
+                  className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                  style={{ borderColor: accountErrors.name ? C.rose : C.border }}
+                />
+              </Field>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  ["staffId", "รหัสบุคลากร"],
+                  ["studentId", "รหัสนักศึกษา"],
+                ].map(([key, label]) => (
+                  <Field key={key} label={label} error={accountErrors[key]}>
+                    <input
+                      type="text"
+                      maxLength={20}
+                      autoComplete="off"
+                      placeholder="ไม่บังคับ"
+                      value={accountForm[key]}
+                      onChange={(event) => setAccountField(key, event.target.value)}
+                      className="w-full rounded-xl border px-3.5 py-2.5 outline-none font-mono"
+                      style={{ borderColor: accountErrors[key] ? C.rose : C.border }}
+                    />
+                  </Field>
+                ))}
+              </div>
+
+              {accountModal.mode === "edit" && (
+                <>
+                  <Field label="เบอร์โทรศัพท์" error={accountErrors.phone}>
+                    <input
+                      type="text"
+                      inputMode="tel"
+                      maxLength={12}
+                      placeholder="เช่น 0812345678"
+                      value={accountForm.phone}
+                      onChange={(event) => setAccountField("phone", event.target.value)}
+                      className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                      style={{ borderColor: accountErrors.phone ? C.rose : C.border }}
+                    />
+                  </Field>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <p className="text-sm font-semibold mb-2" style={{ color: C.ink }}>คณะ</p>
+                      <Select
+                        value={accountForm.faculty}
+                        onChange={(event) => setAccountField("faculty", event.target.value)}
+                        aria-label="คณะ"
+                        className="w-full rounded-xl border px-3.5 py-2.5 text-sm bg-white outline-none"
+                        style={{ borderColor: accountErrors.faculty ? C.rose : C.border }}
+                      >
+                        <option value="">เลือกคณะ</option>
+                        {/* ค่าเดิมที่ไม่อยู่ในรายการ ให้ยังแสดงได้ */}
+                        {accountForm.faculty &&
+                          !FACULTIES.some((f) => f.name === accountForm.faculty) && (
+                            <option value={accountForm.faculty}>{accountForm.faculty}</option>
+                          )}
+                        {FACULTIES.map((faculty) => (
+                          <option key={faculty.name} value={faculty.name}>
+                            {faculty.name}
+                          </option>
+                        ))}
+                      </Select>
+                      {accountErrors.faculty && (
+                        <p className="text-xs mt-1.5" style={{ color: C.rose }}>{accountErrors.faculty}</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold mb-2" style={{ color: C.ink }}>สาขาวิชา</p>
+                      <Select
+                        value={accountForm.department}
+                        onChange={(event) => setAccountField("department", event.target.value)}
+                        disabled={!accountForm.faculty}
+                        aria-label="สาขาวิชา"
+                        className="w-full rounded-xl border px-3.5 py-2.5 text-sm bg-white outline-none"
+                        style={{ borderColor: accountErrors.department ? C.rose : C.border }}
+                      >
+                        <option value="">
+                          {accountForm.faculty ? "เลือกสาขาวิชา" : "เลือกคณะก่อน"}
+                        </option>
+                        {getDepartments(accountForm.faculty).map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </Select>
+                      {accountErrors.department && (
+                        <p className="text-xs mt-1.5" style={{ color: C.rose }}>{accountErrors.department}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Field label="ธนาคาร" error={accountErrors.bankName}>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        placeholder="เช่น ธนาคารกรุงไทย"
+                        value={accountForm.bankName}
+                        onChange={(event) => setAccountField("bankName", event.target.value)}
+                        className="w-full rounded-xl border px-3.5 py-2.5 outline-none"
+                        style={{ borderColor: accountErrors.bankName ? C.rose : C.border }}
+                      />
+                    </Field>
+                    <Field label="เลขบัญชีธนาคาร" error={accountErrors.bankAccount}>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={15}
+                        placeholder="10–15 หลัก"
+                        value={accountForm.bankAccount}
+                        onChange={(event) => setAccountField("bankAccount", event.target.value)}
+                        className="w-full rounded-xl border px-3.5 py-2.5 outline-none font-mono"
+                        style={{ borderColor: accountErrors.bankAccount ? C.rose : C.border }}
+                      />
+                    </Field>
+                  </div>
+
+                  <label
+                    className="flex items-start gap-2 rounded-xl border p-3 text-xs cursor-pointer"
+                    style={{ borderColor: C.border }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={accountForm.profileLocked}
+                      onChange={(event) => setAccountField("profileLocked", event.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-teal-700"
+                    />
+                    <span>
+                      <span className="font-semibold text-slate-800">ล็อกข้อมูลส่วนตัว</span>
+                      <span className="block text-slate-500">
+                        ล็อก = ผู้ใช้แก้ไขเองได้เฉพาะเบอร์โทรศัพท์ · เอาติ๊กออก = ให้ผู้ใช้กรอกคณะ สาขา และบัญชีธนาคารเองได้อีก 1 ครั้ง
+                      </span>
+                    </span>
+                  </label>
+                </>
+              )}
+            </div>
 
             {accountModal.mode === "create" && (
               <fieldset className="mt-4">

@@ -21,8 +21,20 @@
 #   SKIP_MIGRATE=1  ไม่รัน migration แม้มีไฟล์ SQL ใหม่
 #   PREFIX, NET_STACK, BACKEND_STACK, ARTIFACT_BUCKET, AWS_REGION  ต้องตรงกับตอน deploy
 #
+# โหมดอัปเดตตรง (ไม่ผ่าน CloudFormation) สำหรับ Lambda ที่สร้างผ่าน Console เช่น GRP05-*:
+#   ใช้ให้เองเมื่อไม่พบ backend stack หรือตั้ง DIRECT=1 (DIRECT=0 = บังคับใช้ stack)
+#   build แล้ว zip โฟลเดอร์ backend/lambda/functions/<ชื่อ> อัปโหลดเข้าฟังก์ชัน ${FUNCTION_PREFIX}<ชื่อ>
+#   ด้วย update-function-code ข้ามตัวที่โค้ดไม่เปลี่ยนจากที่อัปโหลดครั้งล่าสุด (build/.hash/direct-*)
+#   และข้ามฟังก์ชันที่ไม่มีบน AWS (ไม่สร้างใหม่)
+#   ไม่แก้ config ของ Lambda (env, role, timeout, VPC), ไม่แตะ API Gateway และไม่รัน migration
+#   รอบแรกยังไม่มี hash ที่จำไว้ ทุกตัวจะถูกอัปโหลด ควรรัน DRY_RUN=1 ดูก่อน
+#   ตัวเลือกเพิ่ม: FUNCTION_PREFIX (ค่าตั้งต้น GRP05-), FORCE=1 อัปโหลดทุกตัว,
+#                 ONLY="ClaimUserRequest ..." อัปเดตเฉพาะที่ระบุ (ชื่อโฟลเดอร์)
+#   ต้องมี zip (บน Windows/Git Bash ใช้ tar.exe ของ Windows แทนให้เอง)
+#
 # ใช้: bash infra/deploy_script/update.sh
 #      DRY_RUN=1 bash infra/deploy_script/update.sh
+#      ONLY="ClaimsPeriodTermCourses" bash infra/deploy_script/update.sh
 # =====================================================================
 set -euo pipefail
 
@@ -55,6 +67,132 @@ echo "==> ตรวจ credentials"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)" \
   || { echo "credentials ใช้ไม่ได้/หมดอายุ (Learner Lab อยู่ได้ประมาณ 4 ชม.)"; exit 1; }
 echo "    account=$ACCOUNT region=$AWS_DEFAULT_REGION"
+
+# ---------- โหมดอัปเดตตรง: ไม่มี backend stack (สร้างผ่าน Console) หรือตั้ง DIRECT=1 ----------
+# path สำหรับโปรแกรมของ Windows (aws.exe, tar.exe) บน Git Bash; Linux/CloudShell ใช้ตามเดิม
+win_path() {
+  if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi
+}
+
+# make_zip <โฟลเดอร์> <ไฟล์ zip> : เนื้อหาในโฟลเดอร์อยู่ที่ราก zip (index.mjs ต้องอยู่ชั้นบนสุด)
+make_zip() {
+  local src="$1" dest="$2"
+  rm -f "$dest"
+  if command -v zip >/dev/null; then
+    (cd "$src" && zip -qr -X "$dest" .)
+  elif [ -x /c/Windows/System32/tar.exe ]; then
+    # tar.exe ของ Windows (bsdtar) สร้าง zip ได้ด้วย -a เมื่อชื่อไฟล์ลงท้าย .zip
+    local entries=()
+    while IFS= read -r -d '' f; do entries+=("$(basename "$f")"); done < <(
+      find "$src" -mindepth 1 -maxdepth 1 -print0
+    )
+    (cd "$src" && /c/Windows/System32/tar.exe -a -cf "$(win_path "$dest")" "${entries[@]}")
+  else
+    echo "ไม่พบโปรแกรมสร้าง zip (ติดตั้ง zip หรือรันบน CloudShell)"; exit 1
+  fi
+}
+
+# อยู่ในรายการ ONLY ไหม (ไม่ตั้ง ONLY = ทุกตัว)
+in_only() {
+  [ -z "${ONLY:-}" ] && return 0
+  local x; for x in $ONLY; do [ "$x" = "$1" ] && return 0; done
+  return 1
+}
+
+list_items() { if [ "$#" -eq 0 ]; then echo "  (ไม่มี)"; else printf '  - %s\n' "$@"; fi; }
+
+update_direct() {
+  local FUNCTION_PREFIX="${FUNCTION_PREFIX:-GRP05-}"
+  local SRC="$ROOT/backend/lambda/functions" OUT="$ROOT/build"
+  local HASH_DIR="$OUT/.hash" ZIP_DIR="$OUT/.zip"
+  local MAX_ZIP_BYTES=$((50 * 1024 * 1024))   # Lambda รับ zip ที่อัปโหลดตรงได้ไม่เกิน 50 MB
+  export MSYS_NO_PATHCONV=1                     # Git Bash: ไม่แปลง path ในอาร์กิวเมนต์ของ aws.exe
+
+  echo "==> ไม่ใช้ CloudFormation: อัปเดตโค้ดเข้า Lambda ${FUNCTION_PREFIX}* โดยตรง"
+  echo "    (ไม่พบ stack $BACKEND_STACK หรือตั้ง DIRECT=1; ตั้ง DIRECT=0 เพื่อบังคับใช้ stack)"
+  [ "${DRY_RUN:-0}" = "1" ] && echo "    DRY_RUN=1: แสดงรายการเท่านั้น ไม่อัปโหลดจริง"
+
+  echo "==> build (เฉพาะ Lambda ที่โค้ดเปลี่ยน)"
+  bash "$SCRIPT_DIR/build.sh"
+  mkdir -p "$ZIP_DIR"
+
+  local updated=() planned=() unchanged=() missing=() failed=()
+  local dir name fn h applied_file applied last zip_file size
+  for dir in "$SRC"/*/; do
+    name="$(basename "$dir")"
+    in_only "$name" || continue
+    fn="$FUNCTION_PREFIX$name"
+    h="$(cat "$HASH_DIR/$name")"
+    applied_file="$HASH_DIR/direct-$fn"
+    applied="$(cat "$applied_file" 2>/dev/null || true)"
+
+    if [ "$h" = "$applied" ] && [ "${FORCE:-0}" != "1" ]; then
+      echo "==> skip   $fn (โค้ดเหมือนที่อัปโหลดครั้งล่าสุด)"
+      unchanged+=("$fn"); continue
+    fi
+
+    if ! last="$(aws lambda get-function-configuration --function-name "$fn" \
+                   --query LastModified --output text 2>&1)"; then
+      if [[ "$last" == *ResourceNotFoundException* ]]; then
+        echo "==> skip   $fn (ไม่พบฟังก์ชันนี้บน AWS)"
+        missing+=("$fn")
+      else
+        # เช่น AccessDenied เมื่อ session ของ Learner Lab หมด (sts ยังตอบได้แต่ lambda ถูกปฏิเสธ)
+        if [[ "$last" == *AccessDenied* ]]; then
+          echo "==> FAIL   $fn: ไม่มีสิทธิ์ (AccessDenied) session ของ Learner Lab อาจหมดแล้ว ให้ Start Lab แล้วตั้ง credentials ใหม่"
+        else
+          echo "==> FAIL   $fn: $last"
+        fi
+        failed+=("$fn")
+      fi
+      continue
+    fi
+
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+      echo "==> จะอัปเดต $fn (บน AWS แก้ล่าสุด $last)"
+      planned+=("$fn"); continue
+    fi
+
+    zip_file="$ZIP_DIR/$name.zip"
+    make_zip "$OUT/$name" "$zip_file"
+    size="$(wc -c < "$zip_file")"
+    if [ "$size" -gt "$MAX_ZIP_BYTES" ]; then
+      echo "==> FAIL   $fn: zip ใหญ่ $((size / 1024 / 1024)) MB เกิน 50 MB อัปโหลดตรงไม่ได้"
+      failed+=("$fn"); continue
+    fi
+
+    echo "==> update $fn ($((size / 1024)) KB)"
+    if aws lambda update-function-code --function-name "$fn" \
+         --zip-file "fileb://$(win_path "$zip_file")" \
+         --query "[LastModified,CodeSha256]" --output text \
+       && aws lambda wait function-updated-v2 --function-name "$fn"; then
+      echo "$h" > "$applied_file"         # บันทึกเมื่อสำเร็จเท่านั้น รอบหน้าจะไม่อัปโหลดซ้ำ
+      updated+=("$fn")
+    else
+      echo "    อัปเดต $fn ไม่สำเร็จ"
+      failed+=("$fn")
+    fi
+  done
+
+  echo
+  echo "====================================================="
+  if [ "${DRY_RUN:-0}" = "1" ]; then
+    echo "จะอัปเดต:";           list_items "${planned[@]+"${planned[@]}"}"
+  else
+    echo "อัปเดตแล้ว:";         list_items "${updated[@]+"${updated[@]}"}"
+  fi
+  echo "ข้าม (โค้ดไม่เปลี่ยน):"; list_items "${unchanged[@]+"${unchanged[@]}"}"
+  echo "ข้าม (ไม่มีบน AWS):";   list_items "${missing[@]+"${missing[@]}"}"
+  echo "ล้มเหลว:";             list_items "${failed[@]+"${failed[@]}"}"
+  echo "หมายเหตุ: โหมดนี้ไม่รัน migration และไม่แก้ config ของ Lambda/API Gateway"
+  echo "====================================================="
+  [ "${#failed[@]}" -eq 0 ]
+}
+
+if [ "${DIRECT:-}" = "1" ] || { [ "${DIRECT:-}" != "0" ] && [ "$(stack_status "$BACKEND_STACK")" = "NONE" ]; }; then
+  update_direct
+  exit $?
+fi
 
 for s in "$NET_STACK" "$BACKEND_STACK"; do
   st="$(stack_status "$s")"
