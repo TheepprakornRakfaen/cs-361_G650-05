@@ -1297,14 +1297,45 @@ export default function App() {
        * [V3] คำขอที่ถูกส่งกลับ → ยื่นใหม่บนคำขอเดิม (ไม่สร้างใหม่)
        * เพื่อให้ประวัติการตรวจสอบต่อเนื่องในคำขอเดียว
        */
-      const claimResponse = returnedClaim
-        ? await resubmitClaim(returnedClaim.id, payload).then(
-            (response) =>
-              response || {
-                claimId: returnedClaim.id,
-              },
-          )
-        : await createClaim(payload);
+      /*
+       * แบบร่างเดิม → แก้บนคำขอเดิม (resend รองรับสถานะร่างแล้ว)
+       * เพื่อให้ไฟล์ที่เคยแนบไว้ยังอยู่ ไม่ต้องแนบใหม่
+       * ถ้า backend ยังเป็นรุ่นเก่า (ตอบ 409 ว่าส่งใหม่ได้เฉพาะคำขอที่ถูกส่งคืน)
+       * จะถอยกลับไปสร้างคำขอใหม่แล้วลบร่างเดิมเหมือนเดิม
+       */
+      const draftClaim =
+        editingClaim?.status === STATUS.DRAFT &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(editingClaim.id))
+          ? editingClaim
+          : null;
+
+      let claimResponse;
+
+      if (returnedClaim) {
+        claimResponse = await resubmitClaim(returnedClaim.id, payload).then(
+          (response) =>
+            response || {
+              claimId: returnedClaim.id,
+            },
+        );
+      } else if (draftClaim) {
+        try {
+          claimResponse = await resubmitClaim(draftClaim.id, {
+            ...payload,
+            status: isDraft ? 0 : 1,
+          }).then((response) => response || { claimId: draftClaim.id });
+        } catch (error) {
+          const legacyBackend =
+            error?.status === 409 &&
+            String(error?.message || "").includes("ส่งใหม่ได้เฉพาะคำร้อง");
+
+          if (!legacyBackend) throw error;
+
+          claimResponse = await createClaim(payload);
+        }
+      } else {
+        claimResponse = await createClaim(payload);
+      }
 
       console.log("POST /api/claims response:", claimResponse);
 

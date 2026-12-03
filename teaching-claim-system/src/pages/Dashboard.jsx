@@ -89,13 +89,8 @@ function RequestStatusPanel({ counts, goMyClaims }) {
       </div>
 
       <div className="relative">
-        <span
-          aria-hidden="true"
-          className="absolute left-[1.375rem] top-5 bottom-5 w-px"
-          style={{ background: C.border }}
-        />
         <div className="relative flex flex-col gap-1">
-          {STAT_CARDS.map(({ key, icon: Icon, hint }) => {
+          {STAT_CARDS.map(({ key, icon: Icon, hint }, index) => {
             const style = STATUS_STYLE[key];
             const highlight = key === "Returned" && counts.Returned > 0;
 
@@ -104,10 +99,17 @@ function RequestStatusPanel({ counts, goMyClaims }) {
                 type="button"
                 key={key}
                 onClick={() => goMyClaims && goMyClaims(key)}
-                className="group flex w-full items-start gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[#F5F8FA]"
+                className="group relative flex w-full items-start gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[#F5F8FA]"
                 style={{ background: highlight ? "#FFF7ED" : undefined }}
                 title={`ดูคำขอที่${style.label}`}
               >
+                {index < STAT_CARDS.length - 1 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-7 top-[2.875rem] -bottom-[0.875rem] z-[1] w-px -translate-x-1/2"
+                  style={{ background: C.border }}
+                />
+              )}
                 <span
                   className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-4 border-white"
                   style={{ background: style.bg, color: style.fg }}
@@ -545,8 +547,10 @@ export default function Dashboard({
         <div
           className="rounded-2xl px-5 py-4 mb-6 flex flex-wrap items-center justify-between gap-3 border"
           style={{
-            background: counts.Returned > 0 ? STATUS_STYLE.Returned.bg : "#F6F8FA",
-            borderColor: counts.Returned > 0 ? "#F6D9BC" : C.border,
+            background: counts.Returned > 0 ? STATUS_STYLE.Returned.bg : "#E8EFF8",
+            borderColor: counts.Returned > 0 ? "#F6D9BC" : "#A9BED6",
+            boxShadow:
+              counts.Returned > 0 ? undefined : "0 2px 8px rgba(30, 86, 135, 0.08)",
           }}
         >
           <div className="flex items-start gap-3">

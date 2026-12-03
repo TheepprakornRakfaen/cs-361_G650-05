@@ -811,7 +811,7 @@ export default function ReviewQueue({
                         style={{ background: ESCALATED_STYLE.bg, borderColor: ESCALATED_STYLE.border, color: ESCALATED_STYLE.fg }}
                       >
                         <FileQuestion size={11} />
-                        ขอหลักฐาน
+                        ตรวจสอบหลักฐาน
                       </span>
                     )}
                     <span className="ml-auto text-sm figure font-extrabold text-slate-900">
@@ -842,7 +842,7 @@ export default function ReviewQueue({
                 <th className="px-3 py-4 font-semibold text-left">ผู้ยื่น</th>
                 <th className="px-3 py-4 font-semibold text-left">รายวิชา</th>
                 <th className="px-3 py-4 font-semibold text-left">ผลตรวจสอบความถูกต้อง</th>
-                <th className="px-3 py-4 font-semibold text-left">ยื่นเมื่อ / รอมาแล้ว</th>
+                <th className="px-3 py-4 font-semibold text-left">ยื่นเมื่อ</th>
                 <th className="px-3 py-4 font-semibold text-right">จำนวนเงิน</th>
                 <th className="px-3 py-4 font-semibold text-left">สถานะ</th>
                 <th className="pr-3 py-4"></th>
@@ -962,7 +962,7 @@ export default function ReviewQueue({
                           title={claim.escalation?.comment || ""}
                         >
                           <FileQuestion size={11} />
-                          ขอให้ตรวจสอบหลักฐาน
+                          ตรวจสอบหลักฐาน
                         </span>
                       )}
                     </td>

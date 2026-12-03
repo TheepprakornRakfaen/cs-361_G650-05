@@ -31,7 +31,8 @@ export const GROUP_TO_ROLE = {
 
 export const ROLE_META = {
   [ROLE.TEACHER]: { label: "อาจารย์ผู้สอน", bg: "#E8F0FA", fg: "#1E5687" },
-  [ROLE.TA]: { label: "ผู้ช่วยสอน (TA)", bg: "#FFF3D6", fg: "#946200" },
+  // ชมพู — ไม่ซ้ำกับบทบาทอื่น (น้ำเงิน/ม่วง/เขียว/ส้ม) และต่างจากม่วงอมแดงของป้าย "ตรวจสอบหลักฐาน"
+  [ROLE.TA]: { label: "ผู้ช่วยสอน (TA)", bg: "#FCE7F3", fg: "#BE185D" },
   [ROLE.REVIEWER]: { label: "เจ้าหน้าที่ตรวจสอบ", bg: "#F1EFFB", fg: "#6E62C9" },
   [ROLE.APPROVER]: { label: "ผู้อนุมัติ", bg: "#DFF5E6", fg: "#1E8E4F" },
   [ROLE.ADMIN]: { label: "ผู้ดูแลระบบ", bg: "#FBEEE5", fg: "#C4622D" },
