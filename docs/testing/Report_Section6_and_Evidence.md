@@ -39,6 +39,16 @@
 
 | ID | หลักฐาน | ลิงก์ | สถานะ |
 |---|---|---|---|
+| E01 | IaC: CloudFormation network + backend (VPC, RDS, S3, Cognito, Lambda, API Gateway) และสคริปต์ deploy/destroy/update | [infra/](https://github.com/TheepprakornRakfaen/cs-361_G650-05/tree/development/infra), [infra/README.md](https://github.com/TheepprakornRakfaen/cs-361_G650-05/blob/development/infra/README.md) | ✅ |
+| E02 | CI/CD frontend (build → Amplify deploy → smoke test) | [frontend-deploy.yml](https://github.com/TheepprakornRakfaen/cs-361_G650-05/blob/development/.github/workflows/frontend-deploy.yml), [V5_Frontend_CI_CD.md](https://github.com/TheepprakornRakfaen/cs-361_G650-05/blob/development/docs/V5_Frontend_CI_CD.md) | ✅ |
+| E03 | CI/CD backend (build → package → deploy Lambda ทั้ง 7 ตัว) | [backend-deploy.yml](https://github.com/TheepprakornRakfaen/cs-361_G650-05/blob/development/.github/workflows/backend-deploy.yml) | ✅ |
+| E04 | Pipeline run ที่ผ่าน (frontend) | [run 42596267958](https://github.com/TheepprakornRakfaen/cs-361_G650-05/actions/runs/42596267958), [run 46804530230](https://github.com/TheepprakornRakfaen/cs-361_G650-05/actions/runs/46804530230) | ✅ |
+| E05 | Pipeline run ที่ผ่าน (backend deploy) | [run 42614296688](https://github.com/TheepprakornRakfaen/cs-361_G650-05/actions/runs/42614296688), [run 42649000601](https://github.com/TheepprakornRakfaen/cs-361_G650-05/actions/runs/42649000601) | ✅ |
+| E06 | Database migration อัตโนมัติ + คู่มือ | [MIGRATION_GUIDE.md](https://github.com/TheepprakornRakfaen/cs-361_G650-05/blob/development/docs/database/MIGRATION_GUIDE.md), [migrate/index.mjs](https://github.com/TheepprakornRakfaen/cs-361_G650-05/blob/development/infra/deploy_script/migrate/index.mjs) | ✅ |
+| E07 | V6-02 สคริปต์วัด Baseline / seed / cleanup (EXPLAIN ANALYZE ซ้ำ 30 รอบ) | [docs/database/perf/](https://github.com/TheepprakornRakfaen/cs-361_G650-05/tree/development/docs/database/perf) | ✅ สคริปต์มีแล้ว · ⏳ ยังไม่มีไฟล์ผลตัวเลข Before/After ใน repo หรือ issue |
+| E08 | V6-02 ปรับ index (เพิ่ม idx_section_term, ลบ index ซ้ำ) | [007_v6_index_tuning.sql](https://github.com/TheepprakornRakfaen/cs-361_G650-05/blob/development/docs/database/migrations/007_v6_index_tuning.sql), PR [#98](https://github.com/TheepprakornRakfaen/cs-361_G650-05/pull/98), [#99](https://github.com/TheepprakornRakfaen/cs-361_G650-05/pull/99) | ✅ |
+| E09 | V6-03 ปรับ Lambda (ใช้ DB connection ซ้ำ, ลด round trip ตอนสร้างคำขอ, ใช้ AWS SDK ของ runtime ลดขนาด package) | PR [#105](https://github.com/TheepprakornRakfaen/cs-361_G650-05/pull/105) | ✅ โค้ด · ⏳ ยังไม่มีผลวัด |
+| E09b | V6-01 Baseline, V6-05 Cost, V6-06 Before–After | issue [#82](https://github.com/TheepprakornRakfaen/cs-361_G650-05/issues/82), [#86](https://github.com/TheepprakornRakfaen/cs-361_G650-05/issues/86), [#87](https://github.com/TheepprakornRakfaen/cs-361_G650-05/issues/87) | ⏳ ยังไม่มีผลใน issue หรือ repo ต้องขอจากคน 1 และคน 4 |
 | E10 | ผล API security test (ไม่มี token / token ปลอม) 40/40 | `qa/security/results-unauthenticated.md` | ✅ |
 | E11 | Unit test RBAC + workflow (`npm test` 32/32) | `teaching-claim-system/tests/` | ✅ |
 | E12 | Security review (โค้ด backend + secrets) | `docs/testing/V7-04_Security.md` | ✅ |
@@ -50,4 +60,4 @@
 | E19 | Final acceptance checklist | `docs/testing/V7-09_Acceptance.md` | ✅ |
 | E20 | รายการ bug ที่พบระหว่าง V7 (Cognito 400, หน้าค้างโหลด, นำเข้า CSV จำลอง, ADMIN เปิดหลักฐานได้, ค่าตั้งเก็บในเบราว์เซอร์) | `docs/testing/V7-07_Regression.md` | ✅ |
 
-(E01–E09 เว้นไว้ให้ V5/V6 ของเพื่อน)
+
