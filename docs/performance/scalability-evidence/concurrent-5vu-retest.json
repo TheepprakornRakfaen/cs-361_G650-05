@@ -1,0 +1,49 @@
+{
+  "run_id": "concurrent-5vu-retest",
+  "timestamp_utc": "2026-12-03T10:14:17.718Z",
+  "configured_virtual_users": 5,
+  "observed_max_virtual_users": 5,
+  "iterations_per_vu": 6,
+  "planned_requests": 30,
+  "measured_requests": 30,
+  "complete": true,
+  "response_time_ms": {
+    "p(95)": 610.9442699999997,
+    "p(99)": 859.2704340000003,
+    "avg": 366.3680166666667,
+    "min": 300.1324,
+    "med": 321.75565,
+    "max": 943.2096
+  },
+  "scenario_latency_ms": {
+    "TS-02": {
+      "avg": 401.29057,
+      "min": 300.1324,
+      "med": 334.83965,
+      "max": 653.7642,
+      "p(95)": 610.9442699999998,
+      "p(99)": 645.200214
+    },
+    "TS-03": {
+      "avg": 379.60413,
+      "min": 300.1771,
+      "med": 316.0842,
+      "max": 943.2096,
+      "p(95)": 676.6454849999993,
+      "p(99)": 889.8967770000002
+    },
+    "TS-04": {
+      "min": 306.3185,
+      "med": 319.03725,
+      "max": 330.4875,
+      "p(95)": 328.48446,
+      "p(99)": 330.08689200000003,
+      "avg": 318.20935000000003
+    }
+  },
+  "http_error_rate_percent": 0,
+  "validation_error_rate_percent": 0,
+  "consistency_error_rate_percent": 0,
+  "post_consistency_error_rate_percent": 0,
+  "duration_seconds": 12.4501968
+}
