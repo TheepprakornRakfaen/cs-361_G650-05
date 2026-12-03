@@ -1807,7 +1807,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                 />
               </Field>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Field label="รหัสย่อประเภท" required>
                   <input
                     type="text"
@@ -1864,7 +1864,7 @@ export default function AdminManagement({ user, claims = [], onReload, terms: ap
                 </div>
               </Field>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Field label="เพดานสูงสุดต่อวัน (ชม.)">
                   <input
                     type="number"

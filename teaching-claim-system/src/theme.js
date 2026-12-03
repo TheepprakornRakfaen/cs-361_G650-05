@@ -31,7 +31,7 @@ export const C = {
 
 // ป้าย/การ์ด "ขอให้ตรวจสอบหลักฐาน" (ผู้ตรวจสอบส่งต่อให้ผู้อนุมัติ) ใช้ร่วมกันทุกหน้า
 export const ESCALATED_STYLE = {
-  label: "ขอให้ตรวจสอบหลักฐาน",
+  label: "ตรวจสอบหลักฐาน",
   bg: C.plumSoft,
   fg: C.plum,
   border: C.plumBorder,

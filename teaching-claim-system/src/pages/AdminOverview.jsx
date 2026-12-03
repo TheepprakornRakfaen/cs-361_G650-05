@@ -155,7 +155,7 @@ export default function AdminOverview({
   const cards = [
     { key: STATUS.SUBMITTED, label: "รอตรวจสอบ", value: stats.submitted, icon: Clock3, style: STATUS_STYLE.Submitted, hint: "รอผู้ตรวจสอบ" },
     { key: STATUS.REVIEWED, label: "รออนุมัติ", value: stats.reviewed, icon: ClipboardCheck, style: STATUS_STYLE.Reviewed, hint: "ตรวจแล้ว รอผู้อนุมัติ" },
-    { key: "ESCALATED", label: "ขอให้ตรวจสอบหลักฐาน", value: stats.escalated, icon: FileQuestion, style: ESCALATED_STYLE, hint: "ผู้ตรวจสอบไม่แน่ใจ ส่งให้ผู้อนุมัติตรวจ" },
+    { key: "ESCALATED", label: "ตรวจสอบหลักฐาน", value: stats.escalated, icon: FileQuestion, style: ESCALATED_STYLE, hint: "ผู้ตรวจสอบไม่แน่ใจ ส่งให้ผู้อนุมัติตรวจ" },
     { key: "overdue", label: "เกินกำหนด", value: stats.overdue, icon: AlertTriangle, style: SLA_STYLE.overdue, hint: `รอเกิน ${SLA_BUSINESS_DAYS} วันทำการ` },
     { key: STATUS.RETURNED, label: "ส่งคืนแก้ไข", value: stats.returned, icon: RotateCcw, style: STATUS_STYLE.Returned, hint: "รอผู้ยื่นแก้ไข" },
     { key: STATUS.APPROVED, label: "อนุมัติแล้ว รอจ่าย", value: stats.approved, icon: CheckCircle2, style: STATUS_STYLE.Approved, hint: "รอระบบจ่ายเงิน" },
@@ -333,7 +333,7 @@ export default function AdminOverview({
                                 style={{ background: ESCALATED_STYLE.bg, color: ESCALATED_STYLE.fg }}
                               >
                                 <FileQuestion size={11} />
-                                ขอให้ตรวจสอบหลักฐาน
+                                ตรวจสอบหลักฐาน
                               </span>
                             )}
                           </span>
@@ -439,13 +439,8 @@ export default function AdminOverview({
             </div>
 
             <div className="relative">
-              <span
-                aria-hidden="true"
-                className="absolute left-[1.375rem] top-5 bottom-5 w-px"
-                style={{ background: C.border }}
-              />
               <div className="relative flex flex-col gap-1">
-                {cards.map(({ key, label, value, icon: Icon, style, hint }) => {
+                {cards.map(({ key, label, value, icon: Icon, style, hint }, index) => {
                   const highlight = key === "overdue" && value > 0;
 
                   return (
@@ -455,12 +450,19 @@ export default function AdminOverview({
                       onClick={() =>
                         goReview?.(key === "overdue" ? STATUS.SUBMITTED : key)
                       }
-                      className="group flex w-full items-start gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[#F5F8FA]"
+                      className="group relative flex w-full items-start gap-3 rounded-xl p-2.5 text-left transition-colors hover:bg-[#F5F8FA]"
                       style={{
                         background: highlight ? "#FFF7ED" : undefined,
                       }}
                       title={`ดูคำขอ${label}`}
                     >
+                      {index < cards.length - 1 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-7 top-[2.875rem] -bottom-[0.875rem] z-[1] w-px -translate-x-1/2"
+                  style={{ background: C.border }}
+                />
+              )}
                       <span
                         className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-4 border-white"
                         style={{ background: style.bg, color: style.fg }}

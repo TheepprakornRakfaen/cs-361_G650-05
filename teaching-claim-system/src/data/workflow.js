@@ -202,7 +202,7 @@ const ACTION = {
     requireComment: true,
     confirmTitle: "ส่งต่อให้ผู้อนุมัติตรวจสอบหลักฐาน",
     confirmText:
-      "ใช้เมื่อไม่แน่ใจว่าหลักฐานถูกต้องหรือไม่ คำขอจะถูกส่งต่อให้ผู้อนุมัติพร้อมป้าย \"ขอให้ตรวจสอบหลักฐาน\" หากผู้อนุมัติเห็นว่าไม่ถูกต้อง จะไม่อนุมัติและแจ้งกลับผู้ยื่นให้ยื่นใหม่",
+      "ใช้เมื่อไม่แน่ใจว่าหลักฐานถูกต้องหรือไม่ คำขอจะถูกส่งต่อให้ผู้อนุมัติพร้อมป้าย \"ตรวจสอบหลักฐาน\" หากผู้อนุมัติเห็นว่าไม่ถูกต้อง จะไม่อนุมัติและแจ้งกลับผู้ยื่นให้ยื่นใหม่",
     commentLabel: "ประเด็นที่ไม่แน่ใจ",
     confirmButton: "ยืนยันส่งต่อ",
   },
@@ -366,7 +366,7 @@ export const stripEscalateTag = (comment) =>
     ? String(comment).trim().slice(ESCALATE_TAG.length).trim()
     : comment || "";
 
-const ESCALATE_META = { label: "ส่งต่อผู้อนุมัติ · ขอให้ตรวจสอบหลักฐาน", tone: "plum" };
+const ESCALATE_META = { label: "ส่งต่อผู้อนุมัติ · ตรวจสอบหลักฐาน", tone: "plum" };
 
 // ประวัติล่าสุดที่ผู้ตรวจสอบส่งต่อแบบขอให้ตรวจหลักฐาน → { comment, actorName, createdAt } หรือ null
 export function findEscalation(history = []) {

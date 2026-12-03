@@ -372,6 +372,8 @@ export default function CreateClaim({
 
   // จำนวนเอกสารลงนามที่มีในระบบแล้ว (กรณีแก้ไขคำขอที่ถูกส่งกลับ ไม่ต้องแนบซ้ำถ้ายังใช้ได้)
   const [existingSignedCount, setExistingSignedCount] = useState(0);
+  // ไฟล์ที่แนบไว้แล้วในคำขอเดิม (แบบร่าง / คำขอที่ถูกส่งคืน) — { signed: [ชื่อไฟล์], supporting: [ชื่อไฟล์] }
+  const [existingFiles, setExistingFiles] = useState({ signed: [], supporting: [] });
 
   /*
    * ประเภทค่าตอบแทนจาก backend (GET /api/compensation-types) เท่านั้น
@@ -414,12 +416,16 @@ export default function CreateClaim({
   useEffect(() => {
     const id = initialClaim?.id;
 
+    // แบบร่างและคำขอที่ถูกส่งคืนมีไฟล์เดิมอยู่ในระบบ → โหลดมาแสดงและนับรวม (เฉพาะ TA ที่มีขั้นแนบไฟล์)
     if (
       !id ||
-      initialClaim?.status !== STATUS.RETURNED ||
+      !needsFiles ||
+      (initialClaim?.status !== STATUS.RETURNED &&
+        initialClaim?.status !== STATUS.DRAFT) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(id))
     ) {
       setExistingSignedCount(0);
+      setExistingFiles({ signed: [], supporting: [] });
       return undefined;
     }
 
@@ -431,19 +437,30 @@ export default function CreateClaim({
 
         const list = Array.isArray(data?.evidence) ? data.evidence : [];
 
-        setExistingSignedCount(
-          list.filter(
-            (item) =>
-              (item.evidence_type || item.evidenceType) === "signed_form",
-          ).length,
-        );
+        const nameOf = (item) =>
+          item.file_name ||
+          item.fileName ||
+          String(item.object_key || item.objectKey || "").split("/").pop() ||
+          "ไฟล์แนบ";
+        const isSigned = (item) =>
+          (item.evidence_type || item.evidenceType) === "signed_form";
+
+        const signed = list.filter(isSigned).map(nameOf);
+        const supporting = list.filter((item) => !isSigned(item)).map(nameOf);
+
+        setExistingSignedCount(signed.length);
+        setExistingFiles({ signed, supporting });
       })
-      .catch(() => active && setExistingSignedCount(0));
+      .catch(() => {
+        if (!active) return;
+        setExistingSignedCount(0);
+        setExistingFiles({ signed: [], supporting: [] });
+      });
 
     return () => {
       active = false;
     };
-  }, [initialClaim?.id, initialClaim?.status]);
+  }, [initialClaim?.id, initialClaim?.status, needsFiles]);
 
   // กันกดยื่นซ้ำระหว่างรอ backend (ref กันคลิกรัวก่อน state อัปเดตทัน)
   const [submitting, setSubmitting] = useState(false);
@@ -1549,8 +1566,23 @@ export default function CreateClaim({
                 <p className="text-xs mb-3" style={{ color: C.sub }}>
                   ไฟล์สแกน/ภาพถ่ายของแบบขอเบิกที่ลงนามครบแล้ว (สูงสุด {MAX_SIGNED_FILES} ไฟล์)
                   {existingSignedCount > 0 &&
-                    ` · มีเอกสารลงนามในคำขอเดิมแล้ว ${existingSignedCount} ไฟล์ (แนบใหม่เมื่อต้องการแทนที่)`}
+                    ` · มีเอกสารลงนามในคำขอเดิมแล้ว ${existingSignedCount} ไฟล์ (แนบเพิ่มได้)`}
                 </p>
+
+                {existingFiles.signed.length > 0 && (
+                  <ul
+                    className="text-xs mb-3 rounded-xl px-3.5 py-2.5 space-y-1"
+                    style={{ background: C.tealSoft, color: C.tealDark }}
+                  >
+                    {existingFiles.signed.map((name, index) => (
+                      <li key={`${name}-${index}`} className="flex items-center gap-1.5 min-w-0">
+                        <CheckCircle2 size={13} className="shrink-0" />
+                        <span className="truncate">{name}</span>
+                        <span className="shrink-0 opacity-70">· แนบไว้แล้ว</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 <div
                   id="signed-upload-zone"
@@ -1660,6 +1692,21 @@ export default function CreateClaim({
                 <p className="text-xs mb-3" style={{ color: C.sub }}>
                   เช่น ใบลงเวลาสอน ตารางสอน คำสั่งแต่งตั้ง ใบรับรองการปฏิบัติงาน (สูงสุด {MAX_FILES} ไฟล์)
                 </p>
+
+                {existingFiles.supporting.length > 0 && (
+                  <ul
+                    className="text-xs mb-3 rounded-xl px-3.5 py-2.5 space-y-1"
+                    style={{ background: C.tealSoft, color: C.tealDark }}
+                  >
+                    {existingFiles.supporting.map((name, index) => (
+                      <li key={`${name}-${index}`} className="flex items-center gap-1.5 min-w-0">
+                        <CheckCircle2 size={13} className="shrink-0" />
+                        <span className="truncate">{name}</span>
+                        <span className="shrink-0 opacity-70">· แนบไว้แล้ว</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 <div
                   className="rounded-2xl border-2 border-dashed flex flex-col items-center justify-center py-8 px-6 text-center"
@@ -1873,8 +1920,14 @@ export default function CreateClaim({
                 label="หลักฐานประกอบเพิ่มเติม"
                 value={
                   evidenceFiles.length > 0
-                    ? `${evidenceFiles.length} ไฟล์: ${evidenceFiles.map((f) => f.name).join(", ")}`
-                    : "ไม่มี"
+                    ? `${evidenceFiles.length} ไฟล์: ${evidenceFiles.map((f) => f.name).join(", ")}${
+                        existingFiles.supporting.length > 0
+                          ? ` (+ แนบไว้แล้ว ${existingFiles.supporting.length} ไฟล์)`
+                          : ""
+                      }`
+                    : existingFiles.supporting.length > 0
+                      ? `ใช้ไฟล์ที่แนบไว้แล้ว (${existingFiles.supporting.length} ไฟล์)`
+                      : "ไม่มี"
                 }
               />
 

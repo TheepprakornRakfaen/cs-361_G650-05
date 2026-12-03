@@ -156,7 +156,7 @@ function queueNotification(claim, user) {
       kind: "toApprove",
       // ผู้ตรวจสอบไม่แน่ใจหลักฐาน → บอกให้ชัดว่าต้องตรวจหลักฐานก่อนตัดสินใจ
       title: claim.escalation
-        ? `คำขอ ${claimLabel(claim)} ขอให้ตรวจสอบหลักฐาน`
+        ? `คำขอ ${claimLabel(claim)} ต้องตรวจสอบหลักฐาน`
         : `คำขอ ${claimLabel(claim)} รอพิจารณาอนุมัติ`,
       description: claim.escalation?.comment
         ? `ผู้ตรวจสอบไม่แน่ใจ: ${claim.escalation.comment}`

@@ -1015,7 +1015,10 @@ async function createClaim(cognitoSub, groups, rawBody) {
 
 // ---------------------------------------------------------------------
 // POST /api/claims/{id}/resend : แก้คำร้องที่ถูกส่งคืน (5) แล้วยื่นใหม่ (1)
-// Body: { academic_term, period_id, section_id, date: [...], note }
+//   หรือแก้แบบร่าง (0) บนคำร้องเดิม เพื่อให้ไฟล์ที่เคยแนบไว้ยังอยู่
+//     - body.status = 0 → บันทึกเป็นร่างต่อ (ไม่จองชั่วโมง)
+//     - อย่างอื่น     → ยื่น (1) และจองชั่วโมง
+// Body: { academic_term, period_id, section_id, date: [...], note, status? }
 // Response: { id, status, hour, submitted_at, created_at }
 // ---------------------------------------------------------------------
 async function resendClaim(cognitoSub, groups, claimId, rawBody) {
@@ -1033,8 +1036,13 @@ async function resendClaim(cognitoSub, groups, claimId, rawBody) {
     [claimId, cognitoSub],
   );
   if (!old) return respond(404, { message: "ไม่พบคำร้องนี้" });
-  if (old.status !== 5)
-    return respond(409, { message: "ส่งใหม่ได้เฉพาะคำร้องที่ถูกส่งคืนแก้ไข" });
+  if (old.status !== 5 && old.status !== 0)
+    return respond(409, {
+      message: "ส่งใหม่ได้เฉพาะแบบร่างหรือคำร้องที่ถูกส่งคืนแก้ไข",
+    });
+
+  // แบบร่างที่ยังเลือก "บันทึกร่าง" → คงสถานะ 0 · นอกนั้นยื่น (1)
+  const nextStatus = old.status === 0 && Number(body.status) === 0 ? 0 : 1;
 
   const { error, data } = await validateClaim(cognitoSub, body, claimId);
   if (error) return error;
@@ -1043,14 +1051,15 @@ async function resendClaim(cognitoSub, groups, claimId, rawBody) {
   try {
     await client.query("BEGIN");
 
-    // status = 5 ใน WHERE กันกรณีสถานะเปลี่ยนระหว่างทาง
+    // status = old.status ใน WHERE กันกรณีสถานะเปลี่ยนระหว่างทาง
     const {
       rows: [updated],
     } = await client.query(
       `UPDATE claim
           SET period_id = $3, section_id = $4, note = $5, hour = $6::numeric,
-              type_id = $7, status = 1, submitted_at = now()
-        WHERE id = $1::uuid AND claimant_id = $2::uuid AND status = 5
+              type_id = $7, status = $9::smallint,
+              submitted_at = CASE WHEN $9::smallint = 1 THEN now() ELSE submitted_at END
+        WHERE id = $1::uuid AND claimant_id = $2::uuid AND status = $8::smallint
         RETURNING id, status, submitted_at, created_at`,
       [
         claimId,
@@ -1060,6 +1069,8 @@ async function resendClaim(cognitoSub, groups, claimId, rawBody) {
         data.note,
         data.hour,
         data.typeId,
+        old.status,
+        nextStatus,
       ],
     );
     if (!updated) {
@@ -1078,18 +1089,23 @@ async function resendClaim(cognitoSub, groups, claimId, rawBody) {
     );
 
     // คำร้องสถานะ 5 ไม่นับในตัวนับ -> จองชั่วโมงใหม่ตอนส่งใหม่
-    if (!(await reserveHours(client, data.sectionId, cognitoSub, data.hour))) {
+    // แบบร่าง (0) ยังไม่จองชั่วโมง จองเมื่อยื่น (1) เหมือนตอนสร้าง
+    if (
+      nextStatus === 1 &&
+      !(await reserveHours(client, data.sectionId, cognitoSub, data.hour))
+    ) {
       await client.query("ROLLBACK");
       return respond(400, { message: "ชั่วโมงเกินที่เหลือของ section" });
     }
 
     await writeAuditLog(client, {
       claimId: updated.id,
-      action: "RESUBMIT",
+      action:
+        old.status === 5 ? "RESUBMIT" : nextStatus === 1 ? "SUBMIT" : "UPDATE",
       actorSub: cognitoSub,
       groups,
-      fromStatus: 5,
-      toStatus: 1,
+      fromStatus: old.status,
+      toStatus: nextStatus,
     });
 
     await client.query("COMMIT");

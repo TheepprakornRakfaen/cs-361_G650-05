@@ -177,7 +177,7 @@ export default function Login({ onBack, onLoginSuccess, notice = "" }) {
     <div className="w-full min-h-screen flex flex-col md:flex-row" style={{ background: C.card }}>
       {/* ===== Left / Branding panel ===== */}
       <div
-        className="relative hidden md:flex md:w-1/2 lg:w-[45%] flex-col justify-between p-12 lg:p-16 overflow-hidden shrink-0"
+        className="relative hidden md:flex md:w-1/2 lg:w-[45%] flex-col justify-between gap-8 p-8 lg:p-16 [@media(max-height:700px)]:py-6 overflow-hidden shrink-0"
         style={{
           background: `linear-gradient(160deg, ${C.tealDark}, ${C.teal})`,
         }}
@@ -204,15 +204,15 @@ export default function Login({ onBack, onLoginSuccess, notice = "" }) {
           กลับสู่หน้าแรก
         </button>
 
-        <div className="relative z-10">
+        <div className="relative z-10 py-4">
           <div
-            className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6"
+            className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6 [@media(max-height:700px)]:w-12 [@media(max-height:700px)]:h-12 [@media(max-height:700px)]:mb-4"
             style={{ background: C.roseSoft }}
           >
             <FileSignature size={32} style={{ color: C.rose }} />
           </div>
 
-          <h1 className="text-3xl lg:text-4xl font-extrabold text-white leading-snug">
+          <h1 className="text-2xl lg:text-4xl font-extrabold text-white leading-snug">
             ระบบเบิกค่าตอบแทนการสอน
           </h1>
           <p className="text-white/80 text-sm mt-3 max-w-sm leading-relaxed">
@@ -220,7 +220,7 @@ export default function Login({ onBack, onLoginSuccess, notice = "" }) {
             และจัดการคำขอเบิกค่าตอบแทนการสอนทั้งหมดในที่เดียว
           </p>
 
-          <div className="flex flex-col gap-4 mt-10">
+          <div className="flex flex-col gap-4 mt-10 [@media(max-height:700px)]:mt-6 [@media(max-height:700px)]:gap-3">
             {FEATURES.map(({ icon: Icon, text }, i) => (
               <div key={i} className="flex items-center gap-3">
                 <div
@@ -257,7 +257,7 @@ export default function Login({ onBack, onLoginSuccess, notice = "" }) {
           <div className="w-10" />
         </div>
 
-        <div className="hidden md:flex justify-end px-12 pt-10">
+        <div className="hidden md:flex justify-end px-6 lg:px-12 pt-8 lg:pt-10">
           <button
             onClick={onBack}
             className="text-sm font-semibold"
@@ -267,7 +267,7 @@ export default function Login({ onBack, onLoginSuccess, notice = "" }) {
           </button>
         </div>
 
-        <div className="flex-1 flex items-center justify-center px-6 md:px-12 py-8">
+        <div className="flex-1 flex items-center justify-center px-5 sm:px-6 md:px-8 lg:px-12 py-8">
           <div className="w-full max-w-sm">
             <div className="flex flex-col mb-8">
               <div

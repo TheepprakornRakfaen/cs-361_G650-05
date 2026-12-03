@@ -309,7 +309,7 @@ export default function ReviewActionPanel({
           <FileQuestion size={17} className="shrink-0 mt-0.5" />
           <div className="min-w-0">
             <p className="font-semibold">
-              ผู้ตรวจสอบขอให้ตรวจสอบหลักฐาน{escalation.actorName ? ` (${escalation.actorName})` : ""}
+              ผู้ตรวจสอบส่งต่อให้ตรวจสอบหลักฐาน{escalation.actorName ? ` (${escalation.actorName})` : ""}
             </p>
             {escalation.comment && (
               <p className="mt-1 leading-6 whitespace-pre-wrap break-words">
