@@ -50,7 +50,7 @@ Parameters:
 
   LabRoleArn:
     Type: String
-    # Lambda ส่วนใหญ่ใช้ LabRole; ClaimAdminMasterData ใช้ role แยกที่ template สร้าง
+    # Lambda ทุกตัวใช้ LabRole (ClaimAdminMasterData ใช้ role แยกถ้า CreateAdminRole=true)
     Description: ARN ของ LabRole ที่ใช้เป็น execution role ของ Lambda ส่วนใหญ่
 
   DbName:
@@ -81,6 +81,17 @@ Parameters:
     Type: Number
     Default: 300
     Description: อายุลิงก์ presigned URL (วินาที) ส่งให้ Lambda หลักฐานผ่านตัวแปร URL_EXPIRES_SEC
+
+  CreateAdminRole:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    # Learner Lab ไม่อนุญาตให้สร้าง IAM role (CloudFormation จะล้มที่ ClaimAdminMasterDataRole)
+    # จึงใช้ LabRole เป็นค่าตั้งต้น; บัญชีที่สร้าง role ได้ ตั้งเป็น "true" เพื่อจำกัดสิทธิ์ Cognito ของ Lambda Admin
+    Description: สร้าง role แยกให้ ClaimAdminMasterData (true) หรือใช้ LabRole (false)
+
+Conditions:
+  ShouldCreateAdminRole: !Equals [!Ref CreateAdminRole, "true"]
 
 # ---------------------------------------------------------------------
 # Globals = ค่าที่ใช้ร่วมกันทุก Lambda (ไม่ต้องเขียนซ้ำทีละตัว)
@@ -179,6 +190,7 @@ Resources:
     Properties: { UserPoolId: !Ref UserPool, GroupName: ADMIN }
 
   ClaimAdminMasterDataRole:
+    Condition: ShouldCreateAdminRole      # สร้างเฉพาะเมื่อ CreateAdminRole=true (Learner Lab สร้าง role ไม่ได้)
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
@@ -383,7 +395,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${FunctionPrefix}ClaimAdminMasterData"
-      Role: !GetAtt ClaimAdminMasterDataRole.Arn
+      Role: !If [ShouldCreateAdminRole, !GetAtt ClaimAdminMasterDataRole.Arn, !Ref LabRoleArn]
       CodeUri: ../build/ClaimAdminMasterData
       Description: ADMIN - section, ผู้สอน, รายชื่อผู้ใช้ และ Cognito roles
       Environment:

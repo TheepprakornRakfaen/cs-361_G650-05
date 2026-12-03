@@ -64,6 +64,23 @@ stack_output() {
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text
 }
 
+# ฟังก์ชันช่วย: stack ที่สร้างครั้งแรกไม่สำเร็จจะค้างเป็น ROLLBACK_COMPLETE ซึ่ง deploy ทับไม่ได้
+#   จึงลบทิ้งก่อน (ข้างในไม่มี resource เหลือแล้ว) แล้วพิมพ์สถานะออกมา (NONE = ยังไม่มี stack)
+#   ใช้: status="$(clear_failed_stack <ชื่อ stack>)"
+clear_failed_stack() {
+  local status
+  status="$(aws cloudformation describe-stacks --stack-name "$1" \
+    --query "Stacks[0].StackStatus" --output text 2>/dev/null | tr -d '\r' || true)"
+  [ -n "$status" ] || status=NONE
+  if [ "$status" = "ROLLBACK_COMPLETE" ]; then
+    echo "    $1 ค้างสถานะ ROLLBACK_COMPLETE จากครั้งก่อน ลบทิ้งก่อนสร้างใหม่" >&2
+    aws cloudformation delete-stack --stack-name "$1"
+    aws cloudformation wait stack-delete-complete --stack-name "$1"
+    status=NONE
+  fi
+  echo "$status"
+}
+
 # ---------- 0) ตรวจ credentials และหา LabRole ----------
 # sts get-caller-identity เป็นคำสั่งเบาที่สุดสำหรับเช็กว่า credentials ยังใช้ได้
 echo "==> ตรวจ credentials"
@@ -98,15 +115,7 @@ fi
 # network.yaml ไม่ใช้ SAM จึงไม่ต้อง package และไม่ต้องใส่ --capabilities
 echo "==> deploy network stack: $NET_STACK"
 
-# stack ที่สร้างครั้งแรกไม่สำเร็จจะค้างเป็น ROLLBACK_COMPLETE ซึ่ง deploy ทับไม่ได้ ต้องลบก่อน (ข้างในไม่มี resource เหลือแล้ว)
-NET_STATUS="$(aws cloudformation describe-stacks --stack-name "$NET_STACK" \
-  --query "Stacks[0].StackStatus" --output text 2>/dev/null || echo NONE)"
-if [ "$NET_STATUS" = "ROLLBACK_COMPLETE" ]; then
-  echo "    $NET_STACK ค้างสถานะ ROLLBACK_COMPLETE จากครั้งก่อน ลบทิ้งก่อนสร้างใหม่"
-  aws cloudformation delete-stack --stack-name "$NET_STACK"
-  aws cloudformation wait stack-delete-complete --stack-name "$NET_STACK"
-  NET_STATUS=NONE
-fi
+NET_STATUS="$(clear_failed_stack "$NET_STACK")"
 
 # AZ ของ subnet Lambda ต้องเป็น AZ ที่ VPC endpoint ของ Cognito รองรับ
 # ชื่อ AZ (us-east-1a, 1d, ...) ของแต่ละ account ชี้ไปคนละโซนจริง จึงต้องถาม AWS ไม่ใช้ค่าตายตัว
@@ -140,11 +149,12 @@ aws cloudformation package \
   --output-template-file "$ROOT/build/packaged-backend.yaml" >/dev/null
 
 # --capabilities CAPABILITY_AUTO_EXPAND  จำเป็นเพราะ template ใช้ SAM transform (ขยายเป็น resource จริงตอน deploy)
-# --capabilities CAPABILITY_IAM          อนุญาตให้สร้าง role แยกสำหรับ Lambda Admin
+# --capabilities CAPABILITY_IAM          อนุญาตให้สร้าง role แยกสำหรับ Lambda Admin (เฉพาะเมื่อ CREATE_ADMIN_ROLE=true)
 # --parameter-overrides                  ส่งค่าให้พารามิเตอร์ของ backend.yaml
 #     NetworkStackName  ให้ backend รู้ว่าจะ import ค่า (subnet, SG, RDS, bucket) จาก stack ไหน
 #     LabRoleArn        สิทธิ์ของ Lambda ส่วนใหญ่ (Lambda Admin ใช้ role แยก)
 echo "==> deploy backend stack: $BACKEND_STACK"
+clear_failed_stack "$BACKEND_STACK" >/dev/null
 # ไฟล์ packaged ถูก aws cli เขียนด้วย encoding ของเครื่อง (Windows ไทย = cp874) จึงต้องอ่านกลับด้วย encoding เดียวกัน ไม่ใช่ UTF-8
 env -u AWS_CLI_FILE_ENCODING aws cloudformation deploy \
   --stack-name "$BACKEND_STACK" \
@@ -153,6 +163,7 @@ env -u AWS_CLI_FILE_ENCODING aws cloudformation deploy \
   --parameter-overrides \
       Prefix="$PREFIX" FunctionPrefix="$FUNCTION_PREFIX" NetworkStackName="$NET_STACK" \
       LabRoleArn="$LAB_ROLE_ARN" DbPassword="$DB_PASSWORD" CorsAllowedOrigin="$CORS_ORIGIN" \
+      CreateAdminRole="${CREATE_ADMIN_ROLE:-false}" \
   --no-fail-on-empty-changeset
 
 # อ่านค่า Output ของ backend ไว้ใช้ในขั้นถัดไปและตอนสรุป
