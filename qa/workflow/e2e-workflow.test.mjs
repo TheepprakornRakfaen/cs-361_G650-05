@@ -296,11 +296,16 @@ async function runSql(sql, params = []) {
         const s = db.sections.find((sec) => sec.id === c.section_id);
         const ct = db.compTypes.find((t) => t.id === c.type_id);
         const p = db.periods.find((per) => per.id === c.period_id);
+        const staff = db.sectionStaff.find((ss) => ss.section_id === c.section_id && ss.user_id === c.claimant_id);
         const dates = db.claimDates.filter((cd) => cd.claim_id === c.id).map((cd) => ({ date: cd.teach_date }));
         return {
           id: c.id,
           claimant_name: u?.name ?? "",
+          claimant_role: staff?.role ?? null,
           status: c.status,
+          type_id: c.type_id,
+          type_code: ct?.code ?? null,
+          compensation_type: ct?.name ?? null,
           date: dates,
           hour: c.hour,
           rate: ct?.hourly_rate ?? 600,
@@ -650,7 +655,12 @@ test("E2E Flow 1: Login → Lookup → Save/Delete Draft → Submit + Evidence �
     ev("APPROVER", { method: "GET", resource: "/api/claims", queryStringParameters: { scope: "report" } }),
   );
   assert.equal(reportRes.statusCode, 200);
-  assert.equal(json(reportRes).claims[0].status, 6);
+  const reportClaim = json(reportRes).claims[0];
+  assert.equal(reportClaim.status, 6);
+  assert.equal(reportClaim.claimant_role, "INSTRUCTOR");
+  assert.equal(reportClaim.type_id, 1);
+  assert.equal(reportClaim.type_code, "TEACHING");
+  assert.equal(reportClaim.compensation_type, "ค่าตอบแทนการสอน");
 });
 
 test("E2E Flow 2: TA Submit + Evidence → Return (คืนโควตา) → Resubmit บนคำขอเดิม → Reject (คืนโควตา)", async () => {

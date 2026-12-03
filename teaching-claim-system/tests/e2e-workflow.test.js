@@ -31,6 +31,7 @@ const { devMockRequest } = await import("../src/services/devMockApi.js");
 const { normalizeClaim, buildClaimApiPayload } = await import("../src/services/claimMapper.js");
 const { STATUS, getAllowedActions, getWorkflowSteps } = await import("../src/data/workflow.js");
 const { ROLE } = await import("../src/data/roles.js");
+const { resolveEditSessionParts, sessionMinutes } = await import("../src/utils/time.js");
 
 test("Frontend E2E: Draft → Submit + Evidence → Review → Return → Resubmit → Approve & Tracking", async () => {
   // 1. Login เป็นอาจารย์ (TEST_WIRAT)
@@ -150,4 +151,43 @@ test("Frontend E2E: Draft → Submit + Evidence → Review → Return → Resubm
   );
 
   endDevSession();
+});
+
+test("resolveEditSessionParts & normalizeClaim: คงชั่วโมงรวมหลายวัน, role, และ type_id ตอนเปิดแก้ไข", () => {
+  // จำลองคำขอ 2 วัน (backend ส่ง date: [{date}, {date}] ไม่มีชั่วโมงรายวัน, hour: 3.5)
+  const mapped = normalizeClaim({
+    id: "claim-multi",
+    status: 5,
+    hour: 3.5,
+    rate: 600,
+    amount: 2100,
+    type_id: 2,
+    type_code: "TA",
+    compensation_type: "ค่าตอบแทนผู้ช่วยสอน",
+    claimant_role: "TA",
+    date: [{ date: "2026-10-01" }, { date: "2026-10-02" }],
+  });
+
+  assert.equal(mapped.typeId, 2);
+  assert.equal(mapped.claimantRole, "TA");
+  assert.equal(mapped.compTypeName, "ค่าตอบแทนผู้ช่วยสอน");
+
+  const editSessions = resolveEditSessionParts(mapped.sessions, mapped.hours);
+  assert.equal(editSessions.length, 2);
+  const totalMins = editSessions.reduce((sum, s) => sum + sessionMinutes(s), 0);
+  assert.equal(totalMins, 210);
+  assert.ok(editSessions.every((s) => sessionMinutes(s) > 0));
+
+  // กรณีมีชั่วโมงรายวันอยู่แล้ว ต้องไม่เขียนทับ
+  const preserved = resolveEditSessionParts(
+    [
+      { date: "2026-10-01", hours: 1, minutes: 0 },
+      { date: "2026-10-02", hours: 2, minutes: 30 },
+    ],
+    3.5,
+  );
+  assert.deepEqual(preserved, [
+    { date: "2026-10-01", hours: "1", minutes: "" },
+    { date: "2026-10-02", hours: "2", minutes: "30" },
+  ]);
 });

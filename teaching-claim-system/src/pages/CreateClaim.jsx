@@ -30,6 +30,7 @@ import {
   hoursToParts,
   formatThaiDate,
   roundMoney,
+  resolveEditSessionParts,
 } from "../utils/time";
 import { HOURLY_RATE } from "../data/rates";
 import { downloadSignFormPdf, printSignForm } from "../utils/signForm";
@@ -293,15 +294,18 @@ export default function CreateClaim({
         courseCode: initialClaim.courseCode || "",
         courseName: initialClaim.courseName || "",
         rate: Number(initialClaim.rate || 0),
+        compTypeId:
+          initialClaim.typeId != null ? String(initialClaim.typeId) : "",
         // คำขอใหม่มี sessions (หลายวัน) ส่วนคำขอเก่ามีแค่วันเดียว + ชั่วโมงทศนิยม
         sessions:
           Array.isArray(initialClaim.sessions) &&
           initialClaim.sessions.length > 0
-            ? initialClaim.sessions.map((s) => ({
+            ? resolveEditSessionParts(
+                initialClaim.sessions,
+                initialClaim.hours,
+              ).map((s) => ({
                 ...emptySession(),
-                date: s.date || "",
-                hours: s.hours ? String(s.hours) : "",
-                minutes: s.minutes ? String(s.minutes) : "",
+                ...s,
               }))
             : [
                 {

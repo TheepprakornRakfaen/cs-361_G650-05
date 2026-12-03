@@ -64,3 +64,35 @@ export function formatThaiMonth(value) {
 export function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
+
+// แปลงชั่วโมงรวมของคำขอเดิมให้เป็นชั่วโมง/นาทีรายวันตอนเปิดแก้ไข (กรณี backend ส่งแค่วันที่ไม่มีชั่วโมงรายวัน)
+export function resolveEditSessionParts(sessions = [], totalHours = 0) {
+  if (!Array.isArray(sessions) || sessions.length === 0) return [];
+
+  const hasPerDay = sessions.some((s) => sessionMinutes(s) > 0);
+  if (hasPerDay) {
+    return sessions.map((s) => ({
+      date: s.date || "",
+      hours: s.hours ? String(s.hours) : "",
+      minutes: s.minutes ? String(s.minutes) : "",
+    }));
+  }
+
+  const totalMin = Math.round(Number(totalHours || 0) * 60);
+  if (totalMin <= 0) {
+    return sessions.map((s) => ({ date: s.date || "", hours: "", minutes: "" }));
+  }
+
+  const base = Math.floor(totalMin / sessions.length);
+  const rem = totalMin % sessions.length;
+  return sessions.map((s, idx) => {
+    const mins = base + (idx < rem ? 1 : 0);
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return {
+      date: s.date || "",
+      hours: mins > 0 ? String(h) : "",
+      minutes: mins > 0 ? String(m) : "",
+    };
+  });
+}
