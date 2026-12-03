@@ -535,7 +535,8 @@ async function createUser(body, actorSub) {
         DesiredDeliveryMediums: ["EMAIL"],
         MessageAction: "RESEND",
         UserPoolId: userPoolId,
-        Username: createdUser.Username,
+        // pool ใช้อีเมลเป็นชื่อผู้ใช้ (UsernameAttributes = email): RESEND ต้องส่งอีเมล ไม่ใช่ Username (UUID)
+        Username: account.email,
       }),
     );
   } catch (error) {
@@ -768,7 +769,10 @@ async function resendUserInvitation(rawUserId, actorSub) {
       DesiredDeliveryMediums: ["EMAIL"],
       MessageAction: "RESEND",
       UserPoolId: userPoolId,
-      Username: cognitoUser.Username,
+      // pool ใช้อีเมลเป็นชื่อผู้ใช้: RESEND ต้องส่งอีเมล (Username ใน Cognito เป็น UUID)
+      Username:
+        cognitoUser.Attributes?.find(({ Name }) => Name === "email")?.Value ??
+        cognitoUser.Username,
     }),
   );
   console.info(
