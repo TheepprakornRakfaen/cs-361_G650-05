@@ -66,7 +66,7 @@ export default function Sidebar({
       <aside
   className={`
     fixed
-    top-[80px]
+    top-14 sm:top-16
     bottom-0
     left-0
     z-40
